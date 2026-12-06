@@ -1,0 +1,12 @@
+[package]
+name = "recsky-capture"
+description = "Audio capture through the PulseAudio protocol (native PulseAudio or pipewire-pulse)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libpulse-binding.workspace = true
+thiserror.workspace = true
+serde.workspace = true

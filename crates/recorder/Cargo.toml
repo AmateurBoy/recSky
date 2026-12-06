@@ -1,0 +1,18 @@
+[package]
+name = "recsky-recorder"
+description = "Recording sessions: tracks, crash-tolerant WAV, metadata.json, recovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recsky-capture.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
