@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/capture", "crates/recorder", "bins/rec", "app/src-tauri"]
+members = [
+    "crates/capture",
+    "crates/recorder",
+    "crates/transcribe",
+    "bins/rec",
+    "bins/transcriber",
+    "app/src-tauri",
+]
 # Spikes build whisper.cpp (cmake, Vulkan SDK): never part of an ordinary build.
 exclude = ["spikes"]
 
@@ -13,6 +20,7 @@ repository = "https://github.com/AmateurBoy/recSky"
 [workspace.dependencies]
 recsky-capture = { path = "crates/capture" }
 recsky-recorder = { path = "crates/recorder" }
+recsky-transcribe = { path = "crates/transcribe" }
 libpulse-binding = "2.30"
 anyhow = "1"
 thiserror = "2"
@@ -29,3 +37,23 @@ tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 signal-hook = "0.3"
+# Transcription. whisper.cpp builds with cmake; the `vulkan` feature of recsky-transcriber also
+# needs glslc from the Vulkan SDK (docs/plan.md, section 6).
+whisper-rs = "0.16"
+whisper-rs-sys = "0.15"
+rubato = "0.16"
+# rustls on ring: no C toolchain beyond cc, unlike the default aws-lc-rs.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+
+# whisper.cpp built by cmake in Debug is far too slow to transcribe anything, and so is the FFT
+# resampler: optimise them even in dev builds.
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
