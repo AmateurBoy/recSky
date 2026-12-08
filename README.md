@@ -2,7 +2,7 @@
 
 Запись звука компьютера и микрофона на Linux с локальной транскрибацией (русский и английский, без перевода). Только Linux: Ubuntu 22.04+ на x86_64.
 
-**Статус: Phase 1 готова.** Работают захват и запись: десктопное приложение (Tauri 2) и CLI `rec`. Транскрибация (whisper.cpp) — следующий этап. План, архитектура и принятые решения — в [docs/plan.md](docs/plan.md).
+**Статус: Phase 1 готова.** Работают захват и запись: десктопное приложение (Tauri 2) и CLI `rec`. Транскрибация (whisper.cpp) — следующий этап; спайк выбрал Vulkan и `large-v3-turbo q5_0` (`spikes/whisper-bench`, итоги в плане). План, архитектура и принятые решения — в [docs/plan.md](docs/plan.md).
 
 ## Что умеет сейчас
 
@@ -46,7 +46,7 @@ cargo tauri build                    # .deb и AppImage в target/release/bundle
 
 Настройки лежат в `~/.config/recsky/settings.json` (с учётом `$XDG_CONFIG_HOME`).
 
-Для транскрибации позже понадобятся ещё `cmake libclang-dev libvulkan-dev`.
+Для транскрибации позже понадобятся ещё `cmake libclang-dev libvulkan-dev` и `glslc` из Vulkan SDK (см. `docs/plan.md`, раздел 6).
 
 ## `rec`
 

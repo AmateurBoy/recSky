@@ -6,3 +6,4 @@ dist/
 /Recordings/
 e2e-out/
 app/src-tauri/gen/
+spikes/*/target/
