@@ -3,6 +3,7 @@ use crate::wav::{self, WavSpec, WavWriter};
 use crate::RecorderError;
 use chrono::{DateTime, Local};
 use recsky_capture::{Capture, CaptureEvent, Source, Spec};
+use serde::Serialize;
 use serde_json::Map;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -97,7 +98,9 @@ impl SessionOptions {
 }
 
 /// What a track looks like right now, for level meters and status lines.
-#[derive(Clone, Debug)]
+/// In JSON a `-inf` level (digital silence) becomes `null`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrackStatus {
     pub kind: TrackKind,
     pub file: String,
