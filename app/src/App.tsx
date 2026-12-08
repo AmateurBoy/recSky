@@ -5,14 +5,19 @@ import {
   events,
   type AppState,
   type AudioSystem,
+  type QueueStatus,
   type RecStatus,
   type RecordingSummary,
   type Recovered,
   type Settings,
+  type TranscriptionInfo,
+  type TranscriptionSettings as TrSettings,
 } from './api'
 import { Banner } from './components/Banner'
 import { RecentList } from './components/RecentList'
 import { SourceRow } from './components/SourceRow'
+import { TranscriptionSettings } from './components/TranscriptionSettings'
+import { TranscriptionStatus } from './components/TranscriptionStatus'
 import { clock, duration, serverLabel } from './format'
 
 const PHASE_TEXT: Record<RecStatus['phase'], string> = {
@@ -32,6 +37,12 @@ export default function App() {
   const [recovered, setRecovered] = useState<Recovered[] | null>(null)
   const [confirmQuit, setConfirmQuit] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [queue, setQueue] = useState<QueueStatus | null>(null)
+  const [trInfo, setTrInfo] = useState<TranscriptionInfo | null>(null)
+
+  const refreshTrInfo = useCallback(() => {
+    api.transcriptionInfo().then(setTrInfo, (e) => setError(errorText(e)))
+  }, [])
 
   const refreshRecent = useCallback(() => {
     api.listRecordings(10).then(setRecent, (e) => setError(errorText(e)))
@@ -56,24 +67,31 @@ export default function App() {
         refreshRecent()
       }),
       events.closeRequested(() => setConfirmQuit(true)),
+      events.trStatus(setQueue),
+      events.trFinished(() => {
+        refreshRecent()
+        refreshTrInfo()
+      }),
     ]
     api.getState().then(
       (s) => {
         setState(s)
         setStatus(s.status)
+        setQueue(s.transcription)
         setRecovered(s.recovered)
         refreshRecent()
       },
       (e) => setError(errorText(e)),
     )
     refreshAudio()
+    refreshTrInfo()
     const onFocus = () => refreshAudio()
     window.addEventListener('focus', onFocus)
     return () => {
       window.removeEventListener('focus', onFocus)
       subs.forEach((p) => p.then((off) => off()))
     }
-  }, [refreshAudio, refreshRecent])
+  }, [refreshAudio, refreshRecent, refreshTrInfo])
 
   const save = (patch: Partial<Settings>) => {
     if (!state) return
@@ -81,6 +99,30 @@ export default function App() {
       (s) => {
         setState(s)
         if (patch.root !== undefined) refreshRecent()
+      },
+      (e) => setError(errorText(e)),
+    )
+  }
+
+  const saveTranscription = (patch: Partial<TrSettings>) => {
+    if (state) save({ transcription: { ...state.settings.transcription, ...patch } })
+  }
+
+  const transcribe = (dir: string, fresh: boolean) => {
+    api.transcribe(dir, fresh).then(
+      (q) => {
+        setQueue(q)
+        refreshRecent()
+      },
+      (e) => setError(errorText(e)),
+    )
+  }
+
+  const cancelTranscription = (dir: string) => {
+    api.cancelTranscription(dir).then(
+      (q) => {
+        setQueue(q)
+        refreshRecent()
       },
       (e) => setError(errorText(e)),
     )
@@ -205,8 +247,8 @@ export default function App() {
               {PHASE_TEXT[phase]}
             </div>
           </div>
-          <div className="ml-auto text-right text-xs text-slate-500 dark:text-slate-400" data-testid="transcription">
-            Транскрибация: появится в Phase 2
+          <div className="ml-auto">
+            <TranscriptionStatus queue={queue} onCancel={cancelTranscription} />
           </div>
         </div>
 
@@ -267,13 +309,24 @@ export default function App() {
         </div>
       </section>
 
+      {settings && (
+        <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
+          <h2 className="mb-3 text-sm font-semibold">Транскрибация</h2>
+          <TranscriptionSettings value={settings.transcription} info={trInfo} onChange={saveTranscription} />
+        </section>
+      )}
+
       <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
         <h2 className="mb-2 text-sm font-semibold">Последние записи</h2>
         <RecentList
           items={recent}
           activeDir={locked ? (status?.dir ?? null) : null}
           liveElapsedSec={status?.elapsedSec ?? 0}
+          queue={queue}
           onOpen={(dir) => api.openFolder(dir).catch((e) => setError(errorText(e)))}
+          onOpenTranscript={(dir) => api.openTranscript(dir).catch((e) => setError(errorText(e)))}
+          onTranscribe={transcribe}
+          onCancel={cancelTranscription}
         />
       </section>
 

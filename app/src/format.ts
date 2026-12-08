@@ -69,3 +69,16 @@ export function deviceLabel(audio: AudioSystem | null, name: string): string {
   const source = audio.sources.find((d) => d.name === name)
   return source ? source.description : name
 }
+
+export const LANGUAGE_NAMES: Record<string, string> = { ru: 'русский', en: 'английский' }
+
+/** ["ru", "en"] → "русский и английский". */
+export function languagesText(langs: string[]): string {
+  const names = langs.map((l) => LANGUAGE_NAMES[l] ?? l)
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}`
+}
+
+/** 0.341 → "34%". */
+export function percent(done: number, total: number): string {
+  return `${Math.floor((total > 0 ? Math.min(1, done / total) : 0) * 100)}%`
+}

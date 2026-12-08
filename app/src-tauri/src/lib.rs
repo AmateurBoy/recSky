@@ -5,7 +5,12 @@
 //! - `rec:stopped` ([`Stopped`]): a recording finished;
 //! - `rec:recovered` ([`Recovered`] list): startup recovery (or recovery after a folder change) ended;
 //! - `rec:close-requested`: the window was closed while recording; the page asks and may call
-//!   `stop_and_quit`.
+//!   `stop_and_quit`;
+//! - `tr:status` and `tr:finished`: the transcription queue (see [`transcription`]).
+//!
+//! Transcription runs in `recsky-transcriber`, a separate process the queue starts one job at a
+//! time. A finished recording is queued after Stop when the setting is on, and so is one repaired
+//! after a crash; jobs a quit interrupted go on at the next start.
 //!
 //! The recording lives in this process, not in the page: WebKitGTK runs the page in its own
 //! process, so a page crash does not stop the recording. Closing the window, SIGTERM and SIGINT
@@ -14,11 +19,13 @@
 mod library;
 mod recording;
 mod settings;
+mod transcription;
 
 use library::{RecordingSummary, Recovered};
 use recording::{Phase, RecStatus, Recorder, Stopped};
 use recsky_capture::AudioSystem;
 use recsky_recorder::SessionOptions;
+use recsky_transcribe::{Queue, QueueStatus};
 use serde::Serialize;
 use settings::Settings;
 use std::path::{Path, PathBuf};
@@ -38,6 +45,8 @@ struct Core {
     recorder: Arc<Recorder>,
     /// The last recovery's result; `None` while it runs.
     recovered: Mutex<Option<Vec<Recovered>>>,
+    queue: Arc<Queue>,
+    probe: transcription::ProbeCache,
 }
 
 type Shared = Arc<Core>;
@@ -58,6 +67,7 @@ struct AppState {
     /// The folder recordings go to (the default one when none was chosen).
     root: String,
     status: RecStatus,
+    transcription: QueueStatus,
     recovered: Option<Vec<Recovered>>,
     settings_error: Option<String>,
     config_dir: String,
@@ -71,6 +81,7 @@ impl Core {
             root: settings.root().display().to_string(),
             settings,
             status: self.recorder.status(),
+            transcription: self.queue.status(),
             recovered: lock(&self.recovered).clone(),
             settings_error: lock(&self.settings_error).clone(),
             config_dir: self.config_dir.display().to_string(),
@@ -100,7 +111,9 @@ impl Core {
     }
 }
 
-/// Repairs recordings a crash left in `root`, in the background, then tells the window.
+/// Repairs recordings a crash left in `root`, in the background, then tells the window. Then the
+/// transcription queue takes back its unfinished jobs and, when transcription is automatic, the
+/// repaired recordings.
 fn start_recovery(app: AppHandle, root: PathBuf) {
     if let Some(core) = app.try_state::<Shared>() {
         *lock(&core.recovered) = None;
@@ -115,6 +128,17 @@ fn start_recovery(app: AppHandle, root: PathBuf) {
         }
         if let Some(core) = app.try_state::<Shared>() {
             *lock(&core.recovered) = Some(outcome.clone());
+            let resumed = core.queue.resume(&root);
+            if resumed > 0 {
+                eprintln!("recsky: {resumed} unfinished transcription(s) queued again");
+            }
+            if lock(&core.settings).transcription.auto {
+                for dir in library::recovered_dirs(&outcome) {
+                    if let Err(e) = core.queue.enqueue(&dir, false) {
+                        eprintln!("recsky: {e}");
+                    }
+                }
+            }
         }
         let _ = app.emit("rec:recovered", outcome);
     });
@@ -204,6 +228,9 @@ async fn stop_recording(
         .map_err(err)??;
     if let Some(s) = &stopped {
         let _ = app.emit("rec:stopped", s);
+        if lock(&core.settings).transcription.auto {
+            core.queue.enqueue(Path::new(&s.dir), false)?;
+        }
     }
     Ok(stopped)
 }
@@ -241,6 +268,52 @@ fn open_folder(app: AppHandle, core: State<'_, Shared>, path: String) -> Result<
     app.opener()
         .open_path(dir.display().to_string(), None::<&str>)
         .map_err(err)
+}
+
+/// Models, the models folder and the GPUs the transcriber sees.
+#[tauri::command]
+async fn transcription_info(
+    core: State<'_, Shared>,
+) -> Result<transcription::TranscriptionInfo, String> {
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || transcription::info(&core.probe))
+        .await
+        .map_err(err)
+}
+
+/// Queues a recording; `fresh` starts over instead of going on from an unfinished run.
+#[tauri::command]
+fn transcribe(core: State<'_, Shared>, dir: String, fresh: bool) -> Result<QueueStatus, String> {
+    let dir = recording_dir(&core, &dir)?;
+    core.queue.enqueue(&dir, fresh)?;
+    Ok(core.queue.status())
+}
+
+#[tauri::command]
+fn cancel_transcription(core: State<'_, Shared>, dir: String) -> Result<QueueStatus, String> {
+    let dir = recording_dir(&core, &dir)?;
+    core.queue.cancel(&dir);
+    Ok(core.queue.status())
+}
+
+/// Opens `transcript.txt` of a recording in the default text editor.
+#[tauri::command]
+fn open_transcript(app: AppHandle, core: State<'_, Shared>, dir: String) -> Result<(), String> {
+    let file = recording_dir(&core, &dir)?.join(recsky_transcribe::transcript::TRANSCRIPT_TXT);
+    if !file.is_file() {
+        return Err(format!("{} is not there yet", file.display()));
+    }
+    app.opener()
+        .open_path(file.display().to_string(), None::<&str>)
+        .map_err(err)
+}
+
+/// A recording folder inside the recordings root.
+fn recording_dir(core: &Core, dir: &str) -> Result<PathBuf, String> {
+    let root = core.root();
+    library::inside_root(&root, Path::new(dir))
+        .filter(|d| d.join(recsky_recorder::metadata::METADATA_FILE).is_file())
+        .ok_or_else(|| format!("Not a recording inside {}: {dir}", root.display()))
 }
 
 fn show_main(app: &AppHandle) {
@@ -288,12 +361,15 @@ pub fn run() {
                 let _ = handle.emit("rec:status", s);
             })));
             let root = settings.root();
+            let queue = transcription::start(app.handle());
             app.manage::<Shared>(Arc::new(Core {
                 config_dir,
                 settings: Mutex::new(settings),
                 settings_error: Mutex::new(settings_error),
                 recorder: Arc::clone(&recorder),
                 recovered: Mutex::new(None),
+                queue,
+                probe: Default::default(),
             }));
             start_recovery(app.handle().clone(), root);
             quit_on_signals(app.handle().clone(), recorder);
@@ -317,7 +393,11 @@ pub fn run() {
             stop_recording,
             stop_and_quit,
             list_recordings,
-            open_folder
+            open_folder,
+            transcription_info,
+            transcribe,
+            cancel_transcription,
+            open_transcript
         ])
         .build(tauri::generate_context!())
         .expect("recSky failed to start");

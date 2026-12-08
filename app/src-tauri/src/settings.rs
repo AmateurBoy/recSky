@@ -2,6 +2,7 @@
 //! devices and where. Unknown fields are kept, so a newer version's settings survive an older one.
 
 use recsky_recorder::{default_root, TrackPlan};
+use recsky_transcribe::{Device, Language};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs::{self, File};
@@ -23,8 +24,31 @@ pub struct Settings {
     pub sink: Option<String>,
     /// Input to record; `None` follows the default input.
     pub mic: Option<String>,
+    pub transcription: TranscriptionSettings,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranscriptionSettings {
+    /// Transcribe every recording after Stop, and recordings repaired after a crash.
+    pub auto: bool,
+    pub language: Language,
+    pub device: Device,
+    /// A model id (`recsky_transcribe::models::MODELS`); `None` takes the best for the device.
+    pub model: Option<String>,
+}
+
+impl Default for TranscriptionSettings {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            language: Language::Auto,
+            device: Device::Auto,
+            model: None,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -35,6 +59,7 @@ impl Default for Settings {
             microphone: true,
             sink: None,
             mic: None,
+            transcription: TranscriptionSettings::default(),
             extra: Map::new(),
         }
     }
@@ -156,6 +181,25 @@ mod tests {
             serde_json::from_slice(&fs::read(d.path().join(SETTINGS_FILE)).unwrap()).unwrap();
         assert_eq!(v["whisperModel"], "large-v3-turbo");
         assert_eq!(v["mic"], "usb");
+        assert_eq!(v["transcription"]["auto"], true);
+        assert_eq!(v["transcription"]["language"], "auto");
+    }
+
+    #[test]
+    fn transcription_settings_fill_in_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(
+            d.path().join(SETTINGS_FILE),
+            r#"{"transcription":{"language":"ru","model":"small"}}"#,
+        )
+        .unwrap();
+        let (s, err) = load(d.path());
+        assert!(err.is_none());
+        let t = &s.transcription;
+        assert!(t.auto);
+        assert_eq!(t.language, Language::Ru);
+        assert_eq!(t.device, Device::Auto);
+        assert_eq!(t.model.as_deref(), Some("small"));
     }
 
     #[test]
