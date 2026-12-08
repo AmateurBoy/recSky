@@ -1,0 +1,35 @@
+[package]
+name = "recsky-app"
+description = "recSky desktop app: record system audio and microphone, see levels, browse recordings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "recsky_app"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "recsky"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { workspace = true, features = [] }
+
+[dependencies]
+recsky-capture.workspace = true
+recsky-recorder.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+# folder picker from the Rust side only: the page gets no dialog permissions
+tauri-plugin-dialog.workspace = true
+tauri-plugin-opener.workspace = true
+# a second launch raises the window instead of starting a second recorder
+tauri-plugin-single-instance.workspace = true
+# SIGTERM/SIGINT (logout, kill, Ctrl+C under `cargo tauri dev`) finish the recording before quitting
+signal-hook.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -4,3 +4,5 @@ dist/
 *.wav
 *.flac
 /Recordings/
+e2e-out/
+app/src-tauri/gen/

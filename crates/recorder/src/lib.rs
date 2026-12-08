@@ -13,6 +13,19 @@ pub mod wav;
 pub use metadata::{EventMeta, Metadata, Status, TrackKind, TrackMeta};
 pub use session::{recover, RecoverOutcome, Session, SessionOptions, TrackPlan, TrackStatus};
 
+use std::path::PathBuf;
+
+/// The recordings root when nothing else is chosen: `$RECSKY_ROOT`, else `~/Recordings`.
+/// `None` only if neither that variable nor `HOME` is set.
+pub fn default_root() -> Option<PathBuf> {
+    if let Some(r) = std::env::var_os("RECSKY_ROOT").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(r));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|h| PathBuf::from(h).join("Recordings"))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RecorderError {
     #[error(transparent)]

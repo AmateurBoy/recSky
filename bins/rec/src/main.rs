@@ -146,11 +146,8 @@ fn main() -> Result<()> {
 }
 
 fn root_or_default(root: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(r) = root.or_else(|| std::env::var_os("RECSKY_ROOT").map(PathBuf::from)) {
-        return Ok(r);
-    }
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join("Recordings"))
+    root.or_else(recsky_recorder::default_root)
+        .context("HOME is not set: pass --root or set RECSKY_ROOT")
 }
 
 fn probe(json: bool) -> Result<()> {

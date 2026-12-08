@@ -117,16 +117,22 @@ pub fn read(dir: &Path) -> io::Result<Metadata> {
 
 /// Every recording folder under `root` (`YYYY/MM/DD/HH-MM-SS`), newest first.
 pub fn list(root: &Path) -> Vec<(PathBuf, io::Result<Metadata>)> {
-    let mut dirs = Vec::new();
-    collect(root, 0, &mut dirs);
-    dirs.sort();
-    dirs.reverse();
-    dirs.into_iter()
+    dirs(root)
+        .into_iter()
         .map(|d| {
             let m = read(&d);
             (d, m)
         })
         .collect()
+}
+
+/// The recording folders under `root`, newest first, without reading their metadata.
+pub fn dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    collect(root, 0, &mut dirs);
+    dirs.sort();
+    dirs.reverse();
+    dirs
 }
 
 fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
