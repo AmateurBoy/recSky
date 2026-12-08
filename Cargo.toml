@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/capture", "crates/recorder", "bins/rec", "app/src-tauri"]
+# Spikes build whisper.cpp (cmake, Vulkan SDK): never part of an ordinary build.
+exclude = ["spikes"]
 
 [workspace.package]
 version = "0.1.0"
