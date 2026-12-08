@@ -1,0 +1,22 @@
+[package]
+name = "recsky-transcribe"
+description = "Transcription jobs: models, the transcriber process and its protocol, resampling, transcripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recsky-recorder.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+rubato.workspace = true
+ureq.workspace = true
+rustls.workspace = true
+sha2.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

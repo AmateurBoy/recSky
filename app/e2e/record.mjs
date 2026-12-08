@@ -16,7 +16,7 @@ try {
   const first = lab.file('first')
   const picked = lab.file('picked')
   fs.mkdirSync(picked)
-  lab.settings({ root: first, system: true, microphone: false, sink: sink.name, mic: null })
+  lab.settings({ root: first, system: true, microphone: false, sink: sink.name, mic: null, transcription: { auto: false } })
   const tone = playTone(sink.name, 440, 60)
   await sleep(SINK_WARMUP)
 

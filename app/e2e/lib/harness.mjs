@@ -29,6 +29,8 @@ export const check = (name, cond, extra = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra !== '' ? ` — ${extra}` : ''}`)
   return cond
 }
+/** A note in the log that is not a check. */
+export const info = (message) => console.log(`INFO ${message}`)
 export const failed = (error) => {
   bad++
   console.log(`FAIL exception — ${(error && error.stack) || error}`)
@@ -73,7 +75,7 @@ process.on('exit', () => {
 
 export function preflight() {
   const missing = []
-  for (const tool of ['Xephyr', 'xdotool', 'xdpyinfo', 'import', 'WebKitWebDriver', 'pactl', 'pacat', 'python3']) {
+  for (const tool of ['Xephyr', 'xdotool', 'xdpyinfo', 'import', 'WebKitWebDriver', 'pactl', 'pacat', 'paplay', 'python3']) {
     if (spawnSync('sh', ['-c', `command -v ${tool}`], { stdio: 'ignore' }).status !== 0) missing.push(tool)
   }
   if (!fs.existsSync(APP)) missing.push(`the app (${APP}: see the head of app/e2e/lib/harness.mjs)`)
@@ -115,6 +117,16 @@ export function playTone(sink, freq, secs, amp = 0.5) {
   child.stdin.end(buf)
   onExit(() => child.kill())
   return child
+}
+
+/** Plays a WAV file into `sink` through paplay. Resolves when the file has played. */
+export function playFile(sink, file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('paplay', [`--device=${sink}`, '--client-name=recsky-e2e', '--stream-name=recsky-e2e-file', file], { stdio: 'ignore' })
+    onExit(() => child.kill())
+    child.on('error', reject)
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`paplay exited with ${code}`))))
+  })
 }
 
 /** A fresh null sink sleeps ≈2 s on its initial timer before it renders at low latency. */

@@ -69,6 +69,28 @@ enum Cmd {
     Info { files: Vec<PathBuf> },
     /// Rebuild a WAV header from the file length.
     Repair { file: PathBuf },
+    /// Transcribe recordings (folders with metadata.json) into transcript.txt and transcript.json.
+    Transcribe {
+        dirs: Vec<PathBuf>,
+        /// auto (Russian or English for every chunk), ru or en.
+        #[arg(long, default_value = "auto")]
+        language: String,
+        /// auto (the discrete GPU if there is one), gpu or cpu.
+        #[arg(long, default_value = "auto")]
+        device: String,
+        /// A model id from `rec models` [default: large-v3-turbo-q5_0 on a GPU, small on the CPU].
+        #[arg(long)]
+        model: Option<String>,
+        /// Start over instead of going on from an unfinished run.
+        #[arg(long)]
+        fresh: bool,
+    },
+    /// List the whisper models and GPUs, or download a model.
+    Models {
+        /// Download this model id.
+        #[arg(long)]
+        download: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -130,6 +152,14 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Transcribe {
+            dirs,
+            language,
+            device,
+            model,
+            fresh,
+        } => transcribe(dirs, &language, &device, model, fresh),
+        Cmd::Models { download } => models_cmd(download),
         Cmd::Repair { file } => {
             let r = wav::repair(&file)?;
             println!(
@@ -316,6 +346,192 @@ fn recover_cmd(root: PathBuf) -> Result<()> {
             RecoverOutcome::InProgress { dir } => println!("still recording: {}", dir.display()),
             RecoverOutcome::Failed { dir, error } => println!("FAILED {}: {error}", dir.display()),
         }
+    }
+    Ok(())
+}
+
+fn transcribe(
+    dirs: Vec<PathBuf>,
+    language: &str,
+    device: &str,
+    model: Option<String>,
+    fresh: bool,
+) -> Result<()> {
+    use recsky_transcribe::{job, Device, Language, Stage};
+    let language = match language {
+        "auto" => Language::Auto,
+        "ru" => Language::Ru,
+        "en" => Language::En,
+        l => bail!("--language auto, ru or en, not {l}"),
+    };
+    let device = match device {
+        "auto" => Device::Auto,
+        "gpu" => Device::Gpu,
+        "cpu" => Device::Cpu,
+        d => bail!("--device auto, gpu or cpu, not {d}"),
+    };
+    if dirs.is_empty() {
+        bail!("give one or more recording folders");
+    }
+    let transcriber = job::find_transcriber()
+        .context("recsky-transcriber not found: build it with `cargo build -p recsky-transcriber`, or set RECSKY_TRANSCRIBER")?;
+    let opts = job::Options {
+        language,
+        device,
+        model,
+        transcriber,
+        models_dir: recsky_transcribe::models::models_dir(),
+        threads: None,
+        fresh,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c = Arc::clone(&cancel);
+    ctrlc::set_handler(move || c.store(true, Ordering::SeqCst))?;
+    let mut failed = 0;
+    for dir in dirs {
+        let mut last = String::new();
+        let mut on = |p: &job::Progress| {
+            let line = match p.stage {
+                Stage::Downloading => p
+                    .download
+                    .as_ref()
+                    .map(|d| {
+                        format!(
+                            "downloading {} {:.0}%",
+                            d.file,
+                            d.done as f64 * 100.0 / d.total.max(1) as f64
+                        )
+                    })
+                    .unwrap_or_default(),
+                Stage::Transcribing => format!(
+                    "{:.0}% ({:.0} of {:.0} s) on {}",
+                    p.done_sec * 100.0 / p.total_sec.max(1e-9),
+                    p.done_sec,
+                    p.total_sec,
+                    p.device.as_deref().unwrap_or("?")
+                ),
+                s => format!("{s:?}").to_lowercase(),
+            };
+            if line != last {
+                eprint!("\r\x1b[K{}: {line}", dir.display());
+                if let Some(f) = &p.fallback {
+                    eprint!(" (GPU failed: {f})");
+                }
+                let _ = std::io::stderr().flush();
+                last = line;
+            }
+        };
+        let result = job::run(&dir, &opts, &mut on, &cancel);
+        eprintln!();
+        match result {
+            Ok(o) => {
+                let audio = metadata::read(&dir).map(|m| m.duration_sec).unwrap_or(0.0);
+                println!(
+                    "{}: {} sentences, {} on {} ({}), {:.1} s for {:.1} s of audio (RTF {:.3})",
+                    dir.join("transcript.txt").display(),
+                    o.sentences,
+                    if o.languages.is_empty() {
+                        "-".into()
+                    } else {
+                        o.languages.join("+")
+                    },
+                    o.device,
+                    o.model,
+                    o.elapsed_sec,
+                    audio,
+                    o.elapsed_sec / audio.max(1e-9)
+                );
+            }
+            Err(job::JobError::Cancelled) => bail!("cancelled"),
+            Err(e) => {
+                eprintln!("{}: {e}", dir.display());
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} recording(s) failed");
+    }
+    Ok(())
+}
+
+fn models_cmd(download: Option<String>) -> Result<()> {
+    use recsky_transcribe::{job, models};
+    let dir = models::models_dir();
+    if let Some(id) = download {
+        let m = if id == models::VAD.id {
+            &models::VAD
+        } else {
+            models::find(&id).with_context(|| format!("unknown model {id}; see `rec models`"))?
+        };
+        let cancel = AtomicBool::new(false);
+        let p = models::ensure(
+            &dir,
+            m,
+            &mut |done, total| {
+                eprint!(
+                    "\r{}: {:.0}% of {} MB",
+                    m.file,
+                    done as f64 * 100.0 / total.max(1) as f64,
+                    total / 1_000_000
+                );
+                let _ = std::io::stderr().flush();
+            },
+            &cancel,
+        )?;
+        eprintln!();
+        println!("{}", p.display());
+        return Ok(());
+    }
+    println!("models in {}:", dir.display());
+    for m in models::MODELS.iter().chain([&models::VAD]) {
+        println!(
+            "  {:<22} {:>5.1} MB  {}  {}",
+            m.id,
+            m.size as f64 / 1e6,
+            if models::is_present(&dir, m) {
+                "present "
+            } else {
+                "missing "
+            },
+            m.title
+        );
+    }
+    match job::find_transcriber() {
+        Some(t) => match job::probe(&t) {
+            Ok(p) => {
+                println!(
+                    "{} (whisper.cpp {}, {}):",
+                    t.display(),
+                    p.whisper,
+                    if p.gpu_build {
+                        "Vulkan build"
+                    } else {
+                        "CPU-only build"
+                    }
+                );
+                for g in &p.gpus {
+                    println!(
+                        "  GPU {}: {}{} ({} of {} MiB free){}",
+                        g.index,
+                        g.name,
+                        if g.integrated { ", integrated" } else { "" },
+                        g.free_mib,
+                        g.total_mib,
+                        if Some(g.index) == p.preferred_gpu {
+                            "  <- used"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                if p.preferred_gpu.is_none() {
+                    println!("  no discrete GPU: transcription runs on the CPU");
+                }
+            }
+            Err(e) => println!("{e}"),
+        },
+        None => println!("recsky-transcriber not found"),
     }
     Ok(())
 }

@@ -1,0 +1,20 @@
+[package]
+name = "recsky-transcriber"
+description = "whisper.cpp in a process of its own: one job on stdin, JSON lines on stdout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# GPU through Vulkan; the build needs glslc from the Vulkan SDK (docs/plan.md, section 6).
+vulkan = ["whisper-rs/vulkan"]
+
+[dependencies]
+recsky-recorder.workspace = true
+recsky-transcribe.workspace = true
+whisper-rs.workspace = true
+whisper-rs-sys.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

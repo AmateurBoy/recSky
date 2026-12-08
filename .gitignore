@@ -7,3 +7,4 @@ dist/
 e2e-out/
 app/src-tauri/gen/
 spikes/*/target/
+!crates/transcribe/tests/fixtures/*.wav

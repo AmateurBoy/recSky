@@ -2,6 +2,8 @@
 //! source of truth; nothing here is cached.
 
 use recsky_recorder::{metadata, RecoverOutcome, Status, TrackKind};
+use recsky_transcribe::transcript::TRANSCRIPT_TXT;
+use recsky_transcribe::TranscriptionMeta;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,10 @@ pub struct RecordingSummary {
     pub tracks: Vec<TrackSummary>,
     /// All files in the folder.
     pub size_bytes: u64,
+    /// `transcription` from `metadata.json`: queued, running, done, failed or cancelled.
+    pub transcription: Option<TranscriptionMeta>,
+    /// `transcript.txt` is there (from this or an earlier run).
+    pub has_transcript: bool,
     pub error: Option<String>,
 }
 
@@ -43,8 +49,11 @@ pub fn list_recent(root: &Path, limit: usize) -> Vec<RecordingSummary> {
 
 fn summarize(root: &Path, dir: &Path) -> RecordingSummary {
     let size_bytes = folder_size(dir);
+    let has_transcript = dir.join(TRANSCRIPT_TXT).is_file();
     match metadata::read(dir) {
         Ok(m) => RecordingSummary {
+            transcription: recsky_transcribe::read_state(&m),
+            has_transcript,
             id: m.id,
             dir: dir.display().to_string(),
             title: m.title,
@@ -73,6 +82,8 @@ fn summarize(root: &Path, dir: &Path) -> RecordingSummary {
             duration_sec: 0.0,
             tracks: Vec::new(),
             size_bytes,
+            transcription: None,
+            has_transcript,
             error: Some(format!("metadata.json: {e}")),
         },
     }
@@ -120,6 +131,15 @@ pub fn recover(root: &Path) -> Vec<Recovered> {
             }),
             RecoverOutcome::InProgress { .. } => None,
         })
+        .collect()
+}
+
+/// The recordings repaired by a recovery pass, for the transcription queue.
+pub fn recovered_dirs(outcome: &[Recovered]) -> Vec<PathBuf> {
+    outcome
+        .iter()
+        .filter(|r| r.ok)
+        .map(|r| PathBuf::from(&r.dir))
         .collect()
 }
 

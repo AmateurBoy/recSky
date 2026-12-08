@@ -264,6 +264,118 @@ pub fn repair(path: &Path) -> io::Result<RepairReport> {
     })
 }
 
+/// Reads 16-bit PCM samples in order, from any frame on: the files this module writes and plain
+/// RIFF WAVs from other tools (any chunk layout).
+pub struct WavReader {
+    file: File,
+    info: WavInfo,
+    data_offset: u64,
+    /// The next frame to read.
+    pos: u64,
+}
+
+impl WavReader {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let (info, data_offset) = match read_info(path) {
+            Ok(info) => (info, HEADER_LEN),
+            Err(_) => scan_chunks(&file)?,
+        };
+        Ok(Self {
+            file,
+            info,
+            data_offset,
+            pos: 0,
+        })
+    }
+
+    pub fn info(&self) -> WavInfo {
+        self.info
+    }
+
+    /// The next frame to read.
+    pub fn position(&self) -> u64 {
+        self.pos
+    }
+
+    /// Moves to `frame`, clamped to the end.
+    pub fn seek(&mut self, frame: u64) {
+        self.pos = frame.min(self.info.frames);
+    }
+
+    /// Reads up to `frames` frames of interleaved samples into `out` (replacing its contents) and
+    /// returns how many frames came; 0 at the end.
+    pub fn read(&mut self, frames: usize, out: &mut Vec<i16>) -> io::Result<usize> {
+        let n = (frames as u64).min(self.info.frames - self.pos) as usize;
+        let align = self.info.spec.block_align() as usize;
+        let mut bytes = vec![0u8; n * align];
+        self.file
+            .read_exact_at(&mut bytes, self.data_offset + self.pos * align as u64)?;
+        out.clear();
+        out.extend(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| i16::from_le_bytes(b)),
+        );
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+/// Walks the chunks of a RIFF WAV for `fmt ` and `data`: the spec and where the samples start.
+fn scan_chunks(file: &File) -> io::Result<(WavInfo, u64)> {
+    let len = file.metadata()?.len();
+    let mut head = [0u8; 12];
+    file.read_exact_at(&mut head, 0)?;
+    if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return Err(bad("not a WAV file"));
+    }
+    let mut at = 12u64;
+    let mut spec = None;
+    while at + 8 <= len {
+        let mut ch = [0u8; 8];
+        file.read_exact_at(&mut ch, at)?;
+        let size = u32::from_le_bytes(ch[4..8].try_into().unwrap()) as u64;
+        let body = at + 8;
+        match &ch[0..4] {
+            b"fmt " => {
+                let mut f = [0u8; 16];
+                file.read_exact_at(&mut f, body)?;
+                let format = u16::from_le_bytes([f[0], f[1]]);
+                let channels = u16::from_le_bytes([f[2], f[3]]);
+                let rate = u32::from_le_bytes(f[4..8].try_into().unwrap());
+                let bits = u16::from_le_bytes([f[14], f[15]]);
+                // 0xFFFE is WAVE_FORMAT_EXTENSIBLE; ffmpeg writes it for some layouts.
+                if !(format == 1 || format == 0xFFFE) || bits != 16 || channels == 0 || rate == 0 {
+                    return Err(bad("only 16-bit PCM is supported"));
+                }
+                spec = Some(WavSpec { rate, channels });
+            }
+            b"data" => {
+                let spec = spec.ok_or_else(|| bad("data before fmt"))?;
+                // A size of 0 or past the end (streams, crashes): take what the file holds.
+                let avail = len - body;
+                let data = if size == 0 || size > avail {
+                    avail
+                } else {
+                    size
+                };
+                let info = WavInfo {
+                    spec,
+                    frames: data / spec.block_align(),
+                    rf64: false,
+                };
+                return Ok((info, body));
+            }
+            _ => {}
+        }
+        at = body + size + (size & 1);
+    }
+    Err(bad("no data chunk"))
+}
+
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
@@ -290,6 +402,66 @@ mod tests {
         assert_eq!(u32::from_le_bytes(h[64..68].try_into().unwrap()), 192_000);
         assert_eq!(u16::from_le_bytes([h[68], h[69]]), 4);
         assert_eq!(u32::from_le_bytes(h[76..80].try_into().unwrap()), 19_200);
+    }
+
+    #[test]
+    fn reader_reads_from_any_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.wav");
+        let mut w = WavWriter::create(&p, SPEC, Duration::from_secs(2)).unwrap();
+        let all = samples(1000);
+        w.write_samples(&all).unwrap();
+        w.finish().unwrap();
+        let mut r = WavReader::open(&p).unwrap();
+        assert_eq!(r.info().frames, 1000);
+        let mut buf = Vec::new();
+        assert_eq!(r.read(300, &mut buf).unwrap(), 300);
+        assert_eq!(buf, all[..600]);
+        r.seek(900);
+        assert_eq!(r.read(300, &mut buf).unwrap(), 100);
+        assert_eq!(buf, all[1800..]);
+        assert_eq!(r.read(300, &mut buf).unwrap(), 0);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn reader_reads_a_plain_wav() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("plain.wav");
+        let pcm: Vec<i16> = (0..100).collect();
+        let mut f = Vec::new();
+        f.extend_from_slice(b"RIFF");
+        f.extend_from_slice(&(4 + 8 + 16 + 8 + 4 + 8 + 200u32).to_le_bytes());
+        f.extend_from_slice(b"WAVEfmt ");
+        f.extend_from_slice(&16u32.to_le_bytes());
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&16_000u32.to_le_bytes());
+        f.extend_from_slice(&32_000u32.to_le_bytes());
+        f.extend_from_slice(&2u16.to_le_bytes());
+        f.extend_from_slice(&16u16.to_le_bytes());
+        f.extend_from_slice(b"LIST");
+        f.extend_from_slice(&3u32.to_le_bytes());
+        f.extend_from_slice(b"abc\0"); // odd size + pad byte
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&200u32.to_le_bytes());
+        for s in &pcm {
+            f.extend_from_slice(&s.to_le_bytes());
+        }
+        std::fs::write(&p, f).unwrap();
+        let mut r = WavReader::open(&p).unwrap();
+        assert_eq!(
+            r.info().spec,
+            WavSpec {
+                rate: 16_000,
+                channels: 1
+            }
+        );
+        assert_eq!(r.info().frames, 100);
+        let mut buf = Vec::new();
+        r.seek(90);
+        r.read(50, &mut buf).unwrap();
+        assert_eq!(buf, pcm[90..]);
     }
 
     #[test]

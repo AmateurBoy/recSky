@@ -530,8 +530,9 @@ fn new_session_dir(root: &Path, now: &DateTime<Local>) -> io::Result<(PathBuf, S
     Err(io::Error::other("too many recordings in the same second"))
 }
 
-/// An exclusive lock held while recording; `None` if another process holds it.
-fn try_lock(path: &Path) -> io::Result<Option<File>> {
+/// An exclusive `flock` on `path` (created if missing), held while the returned file is open;
+/// `None` if another process holds it. Recording and transcription each lock their own file.
+pub fn try_lock(path: &Path) -> io::Result<Option<File>> {
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)

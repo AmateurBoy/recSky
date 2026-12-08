@@ -29,14 +29,110 @@ export interface RecStatus {
   tracks: TrackStatus[]
 }
 
+export type Language = 'auto' | 'ru' | 'en'
+export type TrDevice = 'auto' | 'gpu' | 'cpu'
+export type TrStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface TranscriptionSettings {
+  /** Transcribe after Stop and after crash recovery. */
+  auto: boolean
+  language: Language
+  device: TrDevice
+  /** A model id; null takes the best for the device. */
+  model: string | null
+}
+
 export interface Settings {
   root: string | null
   system: boolean
   microphone: boolean
   sink: string | null
   mic: string | null
+  transcription: TranscriptionSettings
   /** Fields of other versions, kept as they are. */
   [other: string]: unknown
+}
+
+/** `transcription` in a recording's metadata.json. */
+export interface TranscriptionMeta {
+  status: TrStatus
+  updatedAt: string
+  language: Language
+  model: string | null
+  backend: string | null
+  device: string | null
+  languages: string[]
+  error: string | null
+  elapsedSec: number | null
+}
+
+export type Stage = 'preparing' | 'downloading' | 'loading' | 'transcribing' | 'writing'
+
+export interface Progress {
+  stage: Stage
+  /** Audio done and in total, over all tracks. */
+  doneSec: number
+  totalSec: number
+  download: { file: string; done: number; total: number } | null
+  model: string | null
+  backend: string | null
+  device: string | null
+  /** Why the GPU was given up for the CPU. */
+  fallback: string | null
+}
+
+export interface QueueStatus {
+  current: { dir: string; progress: Progress | null } | null
+  waiting: string[]
+}
+
+export interface Outcome {
+  languages: string[]
+  model: string
+  backend: string
+  device: string
+  sentences: number
+  elapsedSec: number
+}
+
+export interface Finished {
+  dir: string
+  ok: boolean
+  cancelled: boolean
+  error: string | null
+  outcome: Outcome | null
+}
+
+export interface Gpu {
+  index: number
+  name: string
+  integrated: boolean
+  freeMib: number
+  totalMib: number
+}
+
+export interface Probe {
+  whisper: string
+  gpuBuild: boolean
+  gpus: Gpu[]
+  preferredGpu: number | null
+}
+
+export interface ModelEntry {
+  id: string
+  title: string
+  sizeBytes: number
+  present: boolean
+}
+
+export interface TranscriptionInfo {
+  models: ModelEntry[]
+  modelsDir: string
+  gpuDefault: string
+  cpuDefault: string
+  transcriber: string | null
+  probe: Probe | null
+  error: string | null
 }
 
 export interface Recovered {
@@ -50,6 +146,7 @@ export interface AppState {
   settings: Settings
   root: string
   status: RecStatus
+  transcription: QueueStatus
   recovered: Recovered[] | null
   settingsError: string | null
   configDir: string
@@ -100,6 +197,8 @@ export interface RecordingSummary {
   durationSec: number
   tracks: TrackSummary[]
   sizeBytes: number
+  transcription: TranscriptionMeta | null
+  hasTranscript: boolean
   error: string | null
 }
 
@@ -118,6 +217,10 @@ export const api = {
   stopAndQuit: () => invoke<void>('stop_and_quit'),
   listRecordings: (limit = 10) => invoke<RecordingSummary[]>('list_recordings', { limit }),
   openFolder: (path: string) => invoke<void>('open_folder', { path }),
+  transcriptionInfo: () => invoke<TranscriptionInfo>('transcription_info'),
+  transcribe: (dir: string, fresh = false) => invoke<QueueStatus>('transcribe', { dir, fresh }),
+  cancelTranscription: (dir: string) => invoke<QueueStatus>('cancel_transcription', { dir }),
+  openTranscript: (dir: string) => invoke<void>('open_transcript', { dir }),
 }
 
 export const events = {
@@ -126,6 +229,8 @@ export const events = {
   recovered: (f: (r: Recovered[]) => void): Promise<UnlistenFn> =>
     listen<Recovered[]>('rec:recovered', (e) => f(e.payload)),
   closeRequested: (f: () => void): Promise<UnlistenFn> => listen('rec:close-requested', () => f()),
+  trStatus: (f: (s: QueueStatus) => void): Promise<UnlistenFn> => listen<QueueStatus>('tr:status', (e) => f(e.payload)),
+  trFinished: (f: (r: Finished) => void): Promise<UnlistenFn> => listen<Finished>('tr:finished', (e) => f(e.payload)),
 }
 
 /** Command errors arrive as strings; anything else is stringified. */

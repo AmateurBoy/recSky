@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SUITES = ['record', 'quit', 'crash']
+const SUITES = ['record', 'quit', 'crash', 'transcribe']
 const here = path.dirname(fileURLToPath(import.meta.url))
 const out = path.resolve(process.argv[2] || 'e2e-out')
 const picked = process.argv.slice(3)
@@ -31,8 +31,8 @@ for (const suite of picked.length ? picked : SUITES) {
   rows.push({ suite, ok, passed, failed: failedCount, seconds, fails: text.split('\n').filter((line) => line.startsWith('FAIL')) })
   console.log(`${ok ? 'ok' : 'FAILED'} (${passed} passed, ${failedCount} failed, ${seconds} s)`)
 }
-const lines = [`app: ${process.env.RECSKY_APP || 'target/debug/recsky'}`, '', 'suite    result  passed  failed  time']
-for (const row of rows) lines.push(`${row.suite.padEnd(8)} ${(row.ok ? 'ok' : 'FAILED').padEnd(7)} ${String(row.passed).padStart(6)}  ${String(row.failed).padStart(6)}  ${String(row.seconds).padStart(3)} s`)
+const lines = [`app: ${process.env.RECSKY_APP || 'target/debug/recsky'}`, '', 'suite      result  passed  failed  time']
+for (const row of rows) lines.push(`${row.suite.padEnd(10)} ${(row.ok ? 'ok' : 'FAILED').padEnd(7)} ${String(row.passed).padStart(6)}  ${String(row.failed).padStart(6)}  ${String(row.seconds).padStart(3)} s`)
 const total = rows.reduce((sum, row) => sum + row.passed, 0)
 const bad = rows.filter((row) => !row.ok)
 lines.push('', `${total} checks passed in ${rows.length - bad.length}/${rows.length} suites`)

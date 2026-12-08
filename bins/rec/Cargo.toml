@@ -1,6 +1,6 @@
 [package]
 name = "rec"
-description = "recSky command line: probe the audio system, record, list, recover"
+description = "recSky command line: probe the audio system, record, list, recover, transcribe"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 recsky-capture.workspace = true
 recsky-recorder.workspace = true
+recsky-transcribe.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
