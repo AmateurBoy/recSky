@@ -11,7 +11,9 @@ mod session;
 pub mod wav;
 
 pub use metadata::{EventMeta, Metadata, Status, TrackKind, TrackMeta};
-pub use session::{recover, RecoverOutcome, Session, SessionOptions, TrackPlan, TrackStatus};
+pub use session::{
+    recover, try_lock, RecoverOutcome, Session, SessionOptions, TrackPlan, TrackStatus,
+};
 
 use std::path::PathBuf;
 
