@@ -10,7 +10,7 @@ const lab = new Lab('crash')
 const sink = new NullSink('crash')
 try {
   const root = lab.file('rec')
-  lab.settings({ root, system: true, microphone: false, sink: sink.name, mic: null })
+  lab.settings({ root, system: true, microphone: false, sink: sink.name, mic: null, transcription: { auto: false } })
   const tone = playTone(sink.name, 440, 60)
   await sleep(SINK_WARMUP)
 
