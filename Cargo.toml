@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/capture", "crates/recorder", "bins/rec"]
+members = ["crates/capture", "crates/recorder", "bins/rec", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,3 +21,9 @@ clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.4"
 libc = "0.2"
 tempfile = "3"
+tauri = "2.13"
+tauri-build = "2.8"
+tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2.5"
+signal-hook = "0.3"
