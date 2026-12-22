@@ -12,7 +12,7 @@ pub mod wav;
 
 pub use metadata::{EventMeta, Metadata, Status, TrackKind, TrackMeta};
 pub use session::{
-    recover, try_lock, RecoverOutcome, Session, SessionOptions, TrackPlan, TrackStatus,
+    recover, try_lock, RecoverOutcome, Session, SessionOptions, TrackPlan, TrackStatus, LOCK_FILE,
 };
 
 use std::path::PathBuf;

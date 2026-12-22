@@ -3041,6 +3041,8 @@ dependencies = [
 name = "recsky-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "gtk",
  "recsky-capture",
  "recsky-recorder",
  "recsky-transcribe",
