@@ -1,18 +1,287 @@
-@import 'tailwindcss';
+/* The look of Lotsman: its variables and the rules of ui/style.css and ui/theme.css recSky needs
+   (MIT, (c) 2026 Marchenko Ilya, Artem Starikov, Volodymyr Dublya). Another palette sets the same variables
+   on <html> (theme.ts). */
 
 :root {
   color-scheme: light dark;
-  font-family: Inter, 'Ubuntu', 'Cantarell', system-ui, sans-serif;
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #656d76;
+  --line: #e4e7eb;
+  --hover: #f4f5f7;
+  --success: #2ea043;
+  --failed: #da3633;
+  --running: #d4a017;
+  --neutral: #8b949e;
+  --accent: #0969da;
+  --on-accent: #ffffff;
+  --check: #0075ff;
 }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181c;
+    --fg: #e6e8eb;
+    --muted: #8b949e;
+    --line: #2a2e35;
+    --hover: #1f2329;
+    --accent: #4493f8;
+    --check: #99c8ff;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+[hidden] { display: none !important; }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
   margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.45 system-ui, sans-serif;
+  -webkit-user-select: none; /* WebKitGTK knows user-select only with the prefix */
   user-select: none;
 }
+code, input, .selectable { -webkit-user-select: text; user-select: text; }
 
-code,
-input,
-select {
-  user-select: text;
+#root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line); /* the window has no frame of its own */
 }
+
+/* header: moves the window (components/Header.tsx) */
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+header h1 { margin: 0; font-size: 13px; font-weight: 600; }
+header button { flex: none; white-space: nowrap; }
+header button.icon { padding: 3px 8px; }
+header button.active { background: var(--hover); border-color: var(--fg); }
+.server { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+/* tabs */
+nav { display: flex; border-bottom: 1px solid var(--line); }
+nav button { flex: 1; border: 0; border-radius: 0; padding: 6px 4px; color: var(--muted); border-bottom: 2px solid transparent; }
+nav button.active { color: var(--fg); border-bottom-color: var(--fg); }
+nav button.alert::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--failed); vertical-align: middle; }
+
+main { flex: 1; min-height: 0; overflow: hidden auto; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+button:hover { background: var(--hover); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.danger { color: var(--failed); border-color: var(--failed); }
+button.small { flex: none; font-size: 12px; padding: 2px 8px; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--neutral); outline-offset: 1px; }
+
+h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+section { padding: 12px; border-bottom: 1px solid var(--line); }
+section:last-child { border-bottom: 0; }
+section h2 { margin-bottom: 8px; }
+
+.note { margin: 0; color: var(--muted); font-size: 12px; }
+.note.error { color: var(--failed); }
+.note.warn { color: var(--running); }
+.empty { padding: 48px 24px; text-align: center; color: var(--muted); }
+.ellipsis { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { display: flex; gap: 8px; }
+
+/* messages above the tabs */
+.banner { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.banner > div { flex: 1; min-width: 0; }
+.banner { --tone: var(--neutral); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 3px 0 0 var(--tone); }
+.banner.error { --tone: var(--failed); }
+.banner.warn { --tone: var(--running); }
+.banner.info { --tone: var(--accent); }
+
+/* «Запись» */
+.recorder { display: flex; align-items: center; gap: 14px; }
+.record-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid var(--failed);
+  border-radius: 50%;
+}
+.record-button i { width: 26px; height: 26px; border-radius: 50%; background: var(--failed); }
+.record-button.stop i { width: 18px; height: 18px; border-radius: 3px; }
+.timer { font: 600 28px/1.15 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.phase { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+
+.source-head { display: flex; align-items: center; gap: 10px; }
+.source-head label { flex: none; font-weight: 600; }
+.source-head select { flex: 1; }
+.source .note { margin-top: 4px; }
+
+.meter { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.meter-bar { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.meter-bar > * { position: absolute; top: 0; bottom: 0; left: 0; }
+.meter-bar .peak { opacity: 0.55; }
+.meter-bar .hold { width: 2px; background: var(--fg); }
+.meter-db { width: 64px; text-align: right; font: 11px/1.4 ui-monospace, monospace; color: var(--muted); }
+.meter-clip { width: 34px; border-radius: 4px; text-align: center; font-size: 10px; font-weight: 600; color: transparent; }
+.meter-clip.on { background: var(--failed); color: #ffffff; }
+
+.progress { height: 6px; margin: 6px 0; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--accent); }
+.progress-head { display: flex; align-items: center; gap: 8px; }
+.progress-head > span { flex: 1; }
+
+/* «Записи»: the rows of Lotsman's MR list */
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.bar .note { flex: 1; }
+.rows { margin: 0; padding: 4px 0; list-style: none; }
+.row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+.row:hover { background: var(--hover); }
+.row-body { flex: 1; min-width: 0; }
+.row-meta { color: var(--muted); font-size: 12px; }
+.row-meta .failed { color: var(--failed); }
+.row-meta .running { color: var(--running); }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--neutral); }
+.dot.success { background: var(--success); }
+.dot.failed { background: var(--failed); }
+.dot.running { background: var(--running); }
+
+.menu-wrap { position: relative; flex: none; }
+button.more { padding: 0 8px; font-size: 14px; line-height: 20px; letter-spacing: 0.05em; }
+button.more.open { background: var(--hover); }
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+}
+.menu.upward { top: auto; bottom: calc(100% + 4px); }
+.menu button { display: block; width: 100%; text-align: left; border: 0; border-radius: 5px; padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+
+/* ⚙ */
+label.check { display: flex; align-items: center; gap: 8px; }
+.fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px; margin: 8px 0; }
+.fields > span { color: var(--muted); font-size: 12px; }
+.folder { display: flex; align-items: center; gap: 8px; }
+.folder code { flex: 1; }
+code { font: 12px/1.4 ui-monospace, monospace; }
+.path { padding: 2px 6px; border-radius: 4px; background: rgb(127 127 127 / 0.1); }
+
+/* WebKitGTK draws <select> as its own Adwaita control: here it looks as in Lotsman. The arrow is two gradient strokes. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  line-height: normal;
+  color: var(--fg);
+  background-color: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 24px 6px 8px;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 0.9px), var(--fg) calc(50% - 0.9px), var(--fg) calc(50% + 0.9px), transparent calc(50% + 0.9px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.9px), var(--fg) calc(50% - 0.9px), var(--fg) calc(50% + 0.9px), transparent calc(50% + 0.9px));
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  background-position: right 12px center, right 7px center;
+}
+select:disabled { opacity: 0.5; }
+/* Drawn here: WebKitGTK's own one stays white when a dark palette is chosen in a light system, or the other way. */
+input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--neutral);
+  border-radius: 3px;
+}
+input[type='checkbox']:checked { background: var(--check); border-color: var(--check); }
+input[type='checkbox']:checked::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--bg);
+  clip-path: polygon(14% 47%, 4% 60%, 39% 92%, 97% 22%, 85% 10%, 38% 68%);
+}
+input[type='checkbox']:disabled { opacity: 0.5; }
+
+/* A palette's card is drawn in its own colours (--c-*). */
+.theme-palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.theme-card {
+  display: grid;
+  align-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  text-align: left;
+  color: var(--c-fg);
+  background: var(--c-bg);
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+}
+.theme-card:hover { background: var(--c-bg); border-color: var(--c-muted); }
+.theme-card.active { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent), 0 0 0 3px color-mix(in srgb, var(--fg) 35%, transparent); }
+.theme-card-name { font-size: 12px; font-weight: 600; line-height: 1.25; }
+.theme-swatches { display: flex; gap: 4px; }
+.theme-swatches i { width: 14px; height: 6px; border-radius: 3px; background: var(--c-accent); }
+.theme-swatches i:first-child { width: 28px; }
+
+dialog {
+  width: calc(100% - 24px);
+  max-width: 400px;
+  padding: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog h3 { margin: 0 0 8px; font-size: 14px; }
+dialog p { margin: 0 0 8px; }
+dialog .actions { justify-content: flex-end; margin-top: 12px; }
+
+#resize-grip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 20;
+  background: linear-gradient(135deg, transparent 50%, var(--neutral) 50%, var(--neutral) 58%, transparent 58%, transparent 70%, var(--neutral) 70%, var(--neutral) 78%, transparent 78%);
+  opacity: 0.6;
+}
+#resize-grip:hover { opacity: 1; }

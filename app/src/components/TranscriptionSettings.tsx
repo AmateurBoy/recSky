@@ -7,9 +7,6 @@ interface Props {
   onChange: (patch: Partial<TS>) => void
 }
 
-const select =
-  'rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-600 dark:bg-slate-800'
-
 /** What the transcriber found: which GPU auto mode takes, or why it cannot. */
 function deviceHint(info: TranscriptionInfo | null): string {
   if (!info) return 'Проверка видеокарты…'
@@ -27,8 +24,8 @@ export function TranscriptionSettings({ value, info, onChange }: Props) {
     return `${m.title} — ${bytes(m.sizeBytes)}${m.present ? '' : ', скачается при первом запуске'}`
   }
   return (
-    <div className="grid gap-3 text-sm" data-testid="transcription-settings">
-      <label className="flex items-center gap-2">
+    <div data-testid="transcription-settings">
+      <label className="check">
         <input
           type="checkbox"
           checked={value.auto}
@@ -37,10 +34,9 @@ export function TranscriptionSettings({ value, info, onChange }: Props) {
         />
         Расшифровывать автоматически после записи
       </label>
-      <div className="grid grid-cols-[8rem_1fr] items-center gap-x-3 gap-y-2">
-        <span className="text-slate-600 dark:text-slate-300">Язык</span>
+      <div className="fields">
+        <span>Язык</span>
         <select
-          className={select}
           value={value.language}
           onChange={(e) => onChange({ language: e.target.value as Language })}
           data-testid="tr-language"
@@ -49,9 +45,8 @@ export function TranscriptionSettings({ value, info, onChange }: Props) {
           <option value="ru">Русский</option>
           <option value="en">English</option>
         </select>
-        <span className="text-slate-600 dark:text-slate-300">Где считать</span>
+        <span>Где считать</span>
         <select
-          className={select}
           value={value.device}
           onChange={(e) => onChange({ device: e.target.value as TrDevice })}
           data-testid="tr-device"
@@ -60,9 +55,8 @@ export function TranscriptionSettings({ value, info, onChange }: Props) {
           <option value="gpu">Видеокарта</option>
           <option value="cpu">Процессор</option>
         </select>
-        <span className="text-slate-600 dark:text-slate-300">Модель</span>
+        <span>Модель</span>
         <select
-          className={select}
           value={value.model ?? ''}
           onChange={(e) => onChange({ model: e.target.value || null })}
           data-testid="tr-model"
@@ -77,7 +71,7 @@ export function TranscriptionSettings({ value, info, onChange }: Props) {
           ))}
         </select>
       </div>
-      <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="tr-device-hint">
+      <p className="note" data-testid="tr-device-hint">
         {deviceHint(info)}. Модели: <code>{info?.modelsDir ?? '…'}</code>
       </p>
     </div>
