@@ -39,7 +39,7 @@ export function TranscriptionStatus({ queue, onCancel }: Props) {
   const waiting = queue?.waiting.length ?? 0
   if (!current) {
     return (
-      <div className="text-xs text-slate-500 dark:text-slate-400" data-testid="transcription" data-stage="idle">
+      <div className="note" data-testid="transcription" data-stage="idle">
         Транскрибация: {waiting > 0 ? `в очереди ${waiting}` : 'нет задач'}
       </div>
     )
@@ -47,28 +47,23 @@ export function TranscriptionStatus({ queue, onCancel }: Props) {
   const p = current.progress
   const where = p?.device ? (p.backend === 'cpu' ? 'процессор' : p.device) : null
   return (
-    <div className="w-60 text-xs" data-testid="transcription" data-stage={p?.stage ?? 'preparing'}>
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate" title={progressText(p)}>
+    <div data-testid="transcription" data-stage={p?.stage ?? 'preparing'}>
+      <div className="progress-head">
+        <span className="ellipsis" title={progressText(p)}>
           {progressText(p)}
         </span>
-        <button
-          className="rounded px-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          onClick={() => onCancel(current.dir)}
-          title="Остановить расшифровку"
-          data-testid="transcription-cancel"
-        >
-          ✕
+        <button className="small" onClick={() => onCancel(current.dir)} title="Остановить расшифровку" data-testid="transcription-cancel">
+          Отменить
         </button>
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-        <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${Math.round(fraction(p) * 100)}%` }} />
+      <div className="progress">
+        <span style={{ width: `${Math.round(fraction(p) * 100)}%` }} />
       </div>
-      <div className="mt-1 truncate text-slate-500 dark:text-slate-400">
+      <div className="note ellipsis">
         {[where, p?.model, waiting > 0 ? `ещё в очереди: ${waiting}` : null].filter(Boolean).join(' · ')}
       </div>
       {p?.fallback && (
-        <div className="mt-1 text-amber-700 dark:text-amber-300" title={p.fallback}>
+        <div className="note warn" title={p.fallback}>
           Видеокарта не справилась, продолжаю на процессоре
         </div>
       )}

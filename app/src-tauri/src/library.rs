@@ -1,12 +1,16 @@
 //! The recordings on disk, as the window lists them. The folders and their `metadata.json` are the
 //! source of truth; nothing here is cached.
 
-use recsky_recorder::{metadata, RecoverOutcome, Status, TrackKind};
+use recsky_recorder::{metadata, try_lock, Metadata, RecoverOutcome, Status, TrackKind};
+use recsky_transcribe::job::{LOCK_FILE as TRANSCRIBING_LOCK, PARTIAL_FILE};
 use recsky_transcribe::transcript::TRANSCRIPT_TXT;
-use recsky_transcribe::TranscriptionMeta;
+use recsky_transcribe::{TrStatus, TranscriptionMeta};
 use serde::Serialize;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File};
+use std::path::{Component, Path, PathBuf};
+
+/// The key in `metadata.json` that says when the audio was deleted and the text kept.
+const AUDIO_DELETED_KEY: &str = "audioDeletedAt";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +26,10 @@ pub struct RecordingSummary {
     pub tracks: Vec<TrackSummary>,
     /// All files in the folder.
     pub size_bytes: u64,
+    /// The tracks' files only; 0 once the audio is deleted.
+    pub audio_bytes: u64,
+    /// When the audio was deleted (RFC 3339).
+    pub audio_deleted_at: Option<String>,
     /// `transcription` from `metadata.json`: queued, running, done, failed or cancelled.
     pub transcription: Option<TranscriptionMeta>,
     /// `transcript.txt` is there (from this or an earlier run).
@@ -53,6 +61,12 @@ fn summarize(root: &Path, dir: &Path) -> RecordingSummary {
     match metadata::read(dir) {
         Ok(m) => RecordingSummary {
             transcription: recsky_transcribe::read_state(&m),
+            audio_bytes: audio_files(dir, &m).iter().map(|(_, size)| size).sum(),
+            audio_deleted_at: m
+                .extra
+                .get(AUDIO_DELETED_KEY)
+                .and_then(|v| v.as_str())
+                .map(String::from),
             has_transcript,
             id: m.id,
             dir: dir.display().to_string(),
@@ -82,6 +96,8 @@ fn summarize(root: &Path, dir: &Path) -> RecordingSummary {
             duration_sec: 0.0,
             tracks: Vec::new(),
             size_bytes,
+            audio_bytes: 0,
+            audio_deleted_at: None,
             transcription: None,
             has_transcript,
             error: Some(format!("metadata.json: {e}")),
@@ -100,6 +116,109 @@ fn folder_size(dir: &Path) -> u64 {
                 .sum()
         })
         .unwrap_or(0)
+}
+
+/// The tracks' files that are there, with their sizes. A name that is not a plain file name (an
+/// edited `metadata.json`) is left out: nothing outside the recording is ever touched.
+fn audio_files(dir: &Path, meta: &Metadata) -> Vec<(PathBuf, u64)> {
+    meta.tracks
+        .iter()
+        .filter(|t| {
+            let mut parts = Path::new(&t.file).components();
+            matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none()
+        })
+        .filter_map(|t| {
+            let path = dir.join(&t.file);
+            let m = fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            Some((path, m.len()))
+        })
+        .collect()
+}
+
+/// Both locks of a recording: while they are held nobody records, repairs or transcribes it.
+struct Locks {
+    dir: PathBuf,
+    _files: [File; 2],
+}
+
+const LOCKS: [&str; 2] = [recsky_recorder::LOCK_FILE, TRANSCRIBING_LOCK];
+
+impl Locks {
+    fn take(dir: &Path) -> Result<Self, String> {
+        let one = |name: &str, busy: &str| {
+            try_lock(&dir.join(name))
+                .map_err(|e| format!("{name}: {e}"))?
+                .ok_or_else(|| busy.to_string())
+        };
+        let recording = one(LOCKS[0], "запись ещё идёт")?;
+        let transcribing = one(LOCKS[1], "идёт расшифровка, сначала отмените её")
+            .inspect_err(|_| drop(fs::remove_file(dir.join(LOCKS[0]))))?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            _files: [recording, transcribing],
+        })
+    }
+}
+
+impl Drop for Locks {
+    // Still locked here: the files close after this.
+    fn drop(&mut self) {
+        for name in LOCKS {
+            let _ = fs::remove_file(self.dir.join(name));
+        }
+    }
+}
+
+/// Deletes the audio of a transcribed recording for good and keeps the text and `metadata.json`.
+/// Returns the bytes freed. Refused while the recording is in use or has no text.
+pub fn delete_audio(dir: &Path) -> Result<u64, String> {
+    let _locks = Locks::take(dir)?;
+    let mut meta = metadata::read(dir).map_err(|e| format!("metadata.json: {e}"))?;
+    if meta.status == Status::Recording {
+        return Err("запись не завершена".into());
+    }
+    let pending = recsky_transcribe::read_state(&meta)
+        .is_some_and(|s| matches!(s.status, TrStatus::Queued | TrStatus::Running));
+    if pending {
+        return Err("расшифровка не закончена".into());
+    }
+    let has_text = fs::read_to_string(dir.join(TRANSCRIPT_TXT)).is_ok_and(|t| !t.trim().is_empty());
+    if !has_text {
+        return Err("нет текста: без аудио от записи ничего не останется".into());
+    }
+    let mut freed = 0;
+    for (path, size) in audio_files(dir, &meta) {
+        fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        freed += size;
+    }
+    // Chunks of a cancelled run: without audio it cannot go on.
+    let _ = fs::remove_file(dir.join(PARTIAL_FILE));
+    if freed > 0 {
+        let now = chrono::Local::now().to_rfc3339();
+        meta.extra.insert(AUDIO_DELETED_KEY.into(), now.into());
+        metadata::write(dir, &meta).map_err(|e| format!("metadata.json: {e}"))?;
+    }
+    Ok(freed)
+}
+
+/// Deletes a recording's whole folder for good, then the day, month and year folders it leaves
+/// empty. Works without a text and with an unreadable `metadata.json`.
+pub fn delete_recording(root: &Path, dir: &Path) -> Result<(), String> {
+    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if dir == root || !dir.starts_with(&root) || !dir.join(metadata::METADATA_FILE).is_file() {
+        return Err(format!("{} — не папка записи", dir.display()));
+    }
+    let locks = Locks::take(&dir)?;
+    fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    drop(locks);
+    for parent in dir.ancestors().skip(1).take_while(|p| *p != root) {
+        // Fails on a folder that is not empty: the end.
+        if fs::remove_dir(parent).is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// What startup recovery did with one folder, for the window's banner.
@@ -226,5 +345,124 @@ mod tests {
             "folders only"
         );
         assert!(inside_root(&root, &root.join("missing")).is_none());
+    }
+
+    fn transcribed(root: &Path, id: &str) -> PathBuf {
+        let dir = fake_recording(root, id, "completed", 100);
+        fs::write(dir.join(TRANSCRIPT_TXT), "[00:00:01] text\n").unwrap();
+        fs::write(dir.join("transcript.json"), "{}").unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn edit_meta(dir: &Path, f: impl FnOnce(&mut Metadata)) {
+        let mut m = metadata::read(dir).unwrap();
+        f(&mut m);
+        metadata::write(dir, &m).unwrap();
+    }
+
+    #[test]
+    fn deleting_audio_keeps_the_text() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = transcribed(d.path(), "2026/12/08/10-00-00");
+        fs::write(dir.join(PARTIAL_FILE), "x").unwrap();
+        assert_eq!(list_recent(d.path(), 1)[0].audio_bytes, 100);
+        assert_eq!(delete_audio(&dir), Ok(100));
+        assert_eq!(
+            names(&dir),
+            ["metadata.json", "transcript.json", "transcript.txt"]
+        );
+        let r = &list_recent(d.path(), 1)[0];
+        assert_eq!(r.audio_bytes, 0);
+        assert!(r.audio_deleted_at.is_some() && r.has_transcript);
+        assert_eq!(r.duration_sec, 12.5);
+        assert_eq!(delete_audio(&dir), Ok(0), "a second time is harmless");
+        assert_eq!(
+            list_recent(d.path(), 1)[0].audio_deleted_at,
+            r.audio_deleted_at
+        );
+    }
+
+    #[test]
+    fn audio_stays_without_a_text_or_while_in_use() {
+        let d = tempfile::tempdir().unwrap();
+        let bare = fake_recording(d.path(), "2026/12/08/10-00-00", "completed", 100);
+        let blank = fake_recording(d.path(), "2026/12/08/10-10-00", "completed", 100);
+        fs::write(blank.join(TRANSCRIPT_TXT), " \n").unwrap();
+        let open = transcribed(d.path(), "2026/12/08/10-20-00");
+        edit_meta(&open, |m| m.status = Status::Recording);
+        let queued = transcribed(d.path(), "2026/12/08/10-30-00");
+        edit_meta(&queued, |m| {
+            let s = TranscriptionMeta::new(TrStatus::Queued, Default::default());
+            m.extra
+                .insert("transcription".into(), serde_json::to_value(s).unwrap());
+        });
+        for dir in [&bare, &blank, &open, &queued] {
+            assert!(delete_audio(dir).is_err(), "{}", dir.display());
+            assert!(dir.join("system-audio.wav").exists());
+            assert!(!LOCKS.iter().any(|l| dir.join(l).exists()));
+        }
+        for lock in LOCKS {
+            let dir = transcribed(d.path(), "2026/12/08/11-00-00");
+            let held = try_lock(&dir.join(lock)).unwrap().unwrap();
+            assert!(delete_audio(&dir).is_err(), "{lock}");
+            assert!(delete_recording(d.path(), &dir).is_err(), "{lock}");
+            assert!(dir.join("system-audio.wav").exists());
+            assert!(dir.join(lock).exists(), "the holder's lock file stays");
+            drop(held);
+            fs::remove_file(dir.join(lock)).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_plain_track_names_are_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = transcribed(d.path(), "2026/12/08/10-00-00");
+        let outside = dir.parent().unwrap().join("x.wav");
+        fs::write(&outside, "x").unwrap();
+        for name in ["../x.wav", outside.to_str().unwrap(), "..", ""] {
+            edit_meta(&dir, |m| m.tracks[0].file = name.into());
+            assert_eq!(delete_audio(&dir), Ok(0), "{name}");
+        }
+        assert!(outside.exists());
+    }
+
+    #[test]
+    fn deleting_a_recording_leaves_its_neighbours() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("rec");
+        let a = fake_recording(&root, "2026/12/08/10-00-00", "completed", 1);
+        let b = fake_recording(&root, "2026/12/08/11-00-00", "completed", 1);
+        let c = fake_recording(&root, "2026/11/01/09-00-00", "completed", 1);
+        fs::write(c.join("metadata.json"), "{").unwrap();
+        assert_eq!(delete_recording(&root, &a), Ok(()));
+        assert!(!a.exists() && b.exists() && c.exists());
+        assert_eq!(delete_recording(&root, &c), Ok(()), "unreadable metadata");
+        assert!(!root.join("2026/11").exists(), "empty folders go");
+        assert!(b.exists());
+        assert_eq!(delete_recording(&root, &b), Ok(()));
+        assert!(root.is_dir(), "the root stays");
+        assert_eq!(names(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn only_a_recording_folder_can_be_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("rec");
+        let a = fake_recording(&root, "2026/12/08/10-00-00", "completed", 1);
+        let other = fake_recording(d.path(), "other", "completed", 1);
+        fs::write(root.join("metadata.json"), "{}").unwrap();
+        for dir in [&root, &root.join("2026"), &other, &root.join("../other")] {
+            assert!(delete_recording(&root, dir).is_err(), "{}", dir.display());
+        }
+        assert!(a.exists() && other.exists());
     }
 }

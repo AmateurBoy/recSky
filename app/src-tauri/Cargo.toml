@@ -31,6 +31,9 @@ tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
 # SIGTERM/SIGINT (logout, kill, Ctrl+C under `cargo tauri dev`) finish the recording before quitting
 signal-hook.workspace = true
+# the frameless window is moved with GTK (the same gtk as tauri's, already in the tree)
+gtk = "0.19"
+chrono.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

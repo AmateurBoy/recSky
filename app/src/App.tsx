@@ -14,11 +14,20 @@ import {
   type TranscriptionSettings as TrSettings,
 } from './api'
 import { Banner } from './components/Banner'
-import { RecentList } from './components/RecentList'
+import { ConfirmDialog } from './components/ConfirmDialog'
+import { Header, ResizeGrip } from './components/Header'
+import { RecordingsView } from './components/RecordingsView'
 import { SourceRow } from './components/SourceRow'
+import { ThemeSettings } from './components/ThemeSettings'
 import { TranscriptionSettings } from './components/TranscriptionSettings'
 import { TranscriptionStatus } from './components/TranscriptionStatus'
-import { clock, duration, serverLabel } from './format'
+import { bytes, clock, duration, serverLabel } from './format'
+import { apply, darkQuery, normalize } from './theme'
+
+/** All of them: the list also says how much the audio takes. */
+const LIST_LIMIT = 100_000
+
+type View = 'record' | 'recordings' | 'settings'
 
 const PHASE_TEXT: Record<RecStatus['phase'], string> = {
   idle: 'Готово к записи',
@@ -38,6 +47,8 @@ export default function App() {
   const [confirmQuit, setConfirmQuit] = useState(false)
   const [busy, setBusy] = useState(false)
   const [queue, setQueue] = useState<QueueStatus | null>(null)
+  const [view, setView] = useState<View>('record')
+  const [notice, setNotice] = useState<string | null>(null)
   const [trInfo, setTrInfo] = useState<TranscriptionInfo | null>(null)
 
   const refreshTrInfo = useCallback(() => {
@@ -45,7 +56,7 @@ export default function App() {
   }, [])
 
   const refreshRecent = useCallback(() => {
-    api.listRecordings(10).then(setRecent, (e) => setError(errorText(e)))
+    api.listRecordings(LIST_LIMIT).then(setRecent, (e) => setError(errorText(e)))
   }, [])
 
   const refreshAudio = useCallback(() => {
@@ -133,6 +144,47 @@ export default function App() {
   const settings = state?.settings
   const nothingChosen = settings ? !settings.system && !settings.microphone : true
 
+  // A notice is only a confirmation: it goes by itself.
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  // The theme of the settings on the window; in «as the system» mode it follows the system.
+  const theme = normalize(settings?.theme)
+  useEffect(() => {
+    const show = () => apply({ mode: theme.mode, palette: theme.palette })
+    show()
+    darkQuery.addEventListener('change', show)
+    return () => darkQuery.removeEventListener('change', show)
+  }, [theme.mode, theme.palette])
+
+  const deleteAudio = async (dirs: string[]) => {
+    setError(null)
+    setNotice(null)
+    try {
+      const done = await api.deleteAudio(dirs)
+      if (done.deleted > 0) setNotice(`Аудио удалено, освобождено ${bytes(done.freedBytes)}`)
+      if (done.errors.length > 0) setError(`Аудио не удалено: ${done.errors.map((e) => `${e.dir}: ${e.error}`).join('; ')}`)
+    } catch (e) {
+      setError(errorText(e))
+    }
+    refreshRecent()
+  }
+
+  const deleteRecording = async (dir: string) => {
+    setError(null)
+    setNotice(null)
+    try {
+      await api.deleteRecording(dir)
+      setNotice('Запись удалена')
+    } catch (e) {
+      setError(`Запись не удалена: ${errorText(e)}`)
+    }
+    refreshRecent()
+  }
+
   const start = async () => {
     setError(null)
     setBusy(true)
@@ -172,22 +224,30 @@ export default function App() {
   const recoveredOk = recovered?.filter((r) => r.ok) ?? []
   const recoveredBad = recovered?.filter((r) => !r.ok) ?? []
 
+  const showError = (e: unknown) => setError(errorText(e))
+
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-4 p-5">
-      <header className="flex items-center gap-3">
-        <h1 className="text-xl font-semibold tracking-tight">recSky</h1>
-        <span className="text-xs text-slate-500 dark:text-slate-400" data-testid="server">
-          {audio ? serverLabel(audio) : audioError ? 'звуковой сервер недоступен' : 'подключение…'}
-        </span>
+    <>
+      <Header
+        server={audio ? serverLabel(audio) : audioError ? 'звуковой сервер недоступен' : 'подключение…'}
+        settingsOpen={view === 'settings'}
+        locked={locked}
+        onRefresh={refreshAudio}
+        onSettings={() => setView(view === 'settings' ? 'record' : 'settings')}
+        onError={showError}
+      />
+      <nav>
         <button
-          className="ml-auto rounded-lg px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
-          onClick={refreshAudio}
-          disabled={locked}
-          title="Перечитать устройства и приложения"
+          className={`${view === 'record' ? 'active' : ''} ${phase === 'recording' ? 'alert' : ''}`}
+          onClick={() => setView('record')}
+          data-testid="tab-record"
         >
-          Обновить устройства
+          Запись
         </button>
-      </header>
+        <button className={view === 'recordings' ? 'active' : ''} onClick={() => setView('recordings')} data-testid="tab-recordings">
+          Записи
+        </button>
+      </nav>
 
       {state?.settingsError && <Banner tone="warn">{state.settingsError}</Banner>}
       {audioError && (
@@ -214,46 +274,48 @@ export default function App() {
           {error}
         </Banner>
       )}
+      {notice && (
+        <Banner tone="info" onClose={() => setNotice(null)} testId="notice">
+          {notice}
+        </Banner>
+      )}
 
-      <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-        <div className="flex items-center gap-5">
+      {/* The tabs stay in the page and hide, so the meters and the open choices keep their state. */}
+      <main hidden={view !== 'record'}>
+        <section className="recorder">
           {phase === 'recording' || phase === 'stopping' ? (
             <button
-              className="flex size-16 shrink-0 items-center justify-center rounded-full bg-slate-800 text-white shadow hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-200 dark:text-slate-900"
+              className="record-button stop"
               onClick={stop}
               disabled={busy || phase === 'stopping'}
               title="Остановить запись"
               data-testid="stop"
             >
-              <span className="size-5 rounded-sm bg-current" />
+              <i />
             </button>
           ) : (
             <button
-              className="flex size-16 shrink-0 items-center justify-center rounded-full bg-rose-500 text-white shadow hover:bg-rose-600 disabled:opacity-50"
+              className="record-button"
               onClick={start}
               disabled={busy || phase === 'starting' || nothingChosen || !state}
               title={nothingChosen ? 'Включите звук компьютера или микрофон' : 'Начать запись'}
               data-testid="start"
             >
-              <span className="size-6 rounded-full bg-white" />
+              <i />
             </button>
           )}
-          <div className="min-w-0">
-            <div className="font-mono text-4xl tabular-nums" data-testid="timer">
+          <div>
+            <div className="timer" data-testid="timer">
               {clock(status?.elapsedSec ?? 0)}
             </div>
-            <div className="flex items-center gap-2 text-sm" data-testid="phase" data-phase={phase}>
-              {phase === 'recording' && <span className="size-2 animate-pulse rounded-full bg-rose-500" />}
+            <div className="phase" data-testid="phase" data-phase={phase}>
+              {phase === 'recording' && <span className="dot failed" />}
               {PHASE_TEXT[phase]}
             </div>
           </div>
-          <div className="ml-auto">
-            <TranscriptionStatus queue={queue} onCancel={cancelTranscription} />
-          </div>
-        </div>
-
+        </section>
         {settings && (
-          <div className="mt-5 grid gap-3">
+          <>
             <SourceRow
               id="system"
               title="Звук компьютера"
@@ -282,83 +344,72 @@ export default function App() {
               onToggle={(microphone) => save({ microphone })}
               onDevice={(mic) => save({ mic })}
             />
-          </div>
+          </>
         )}
-      </section>
-
-      <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-        <h2 className="text-sm font-semibold">Папка для записей</h2>
-        <div className="mt-2 flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate rounded-lg bg-slate-100 px-2 py-1 text-sm dark:bg-slate-800" data-testid="root" title={state?.root}>
-            {state?.root ?? '…'}
-          </code>
-          <button
-            className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-800"
-            onClick={pickFolder}
-            disabled={locked}
-            data-testid="pick-folder"
-          >
-            Выбрать…
-          </button>
-          <button
-            className="rounded-lg px-3 py-1 text-sm text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-slate-800"
-            onClick={() => state && api.openFolder(state.root).catch((e) => setError(errorText(e)))}
-          >
-            Открыть
-          </button>
-        </div>
-      </section>
-
-      {settings && (
-        <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-          <h2 className="mb-3 text-sm font-semibold">Транскрибация</h2>
-          <TranscriptionSettings value={settings.transcription} info={trInfo} onChange={saveTranscription} />
+        <section>
+          <TranscriptionStatus queue={queue} onCancel={cancelTranscription} />
         </section>
-      )}
+      </main>
 
-      <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-        <h2 className="mb-2 text-sm font-semibold">Последние записи</h2>
-        <RecentList
+      <main hidden={view !== 'recordings'}>
+        <RecordingsView
           items={recent}
           activeDir={locked ? (status?.dir ?? null) : null}
           liveElapsedSec={status?.elapsedSec ?? 0}
           queue={queue}
-          onOpen={(dir) => api.openFolder(dir).catch((e) => setError(errorText(e)))}
-          onOpenTranscript={(dir) => api.openTranscript(dir).catch((e) => setError(errorText(e)))}
+          onOpen={(dir) => api.openFolder(dir).catch(showError)}
+          onOpenTranscript={(dir) => api.openTranscript(dir).catch(showError)}
           onTranscribe={transcribe}
           onCancel={cancelTranscription}
+          onDeleteAudio={deleteAudio}
+          onDeleteRecording={deleteRecording}
         />
-      </section>
+      </main>
+
+      <main hidden={view !== 'settings'}>
+        <section>
+          <h2>Папка для записей</h2>
+          <div className="folder">
+            <code className="path ellipsis" data-testid="root" title={state?.root}>
+              {state?.root ?? '…'}
+            </code>
+            <button onClick={pickFolder} disabled={locked} data-testid="pick-folder">
+              Выбрать…
+            </button>
+            <button onClick={() => state && api.openFolder(state.root).catch(showError)}>Открыть</button>
+          </div>
+        </section>
+        {settings && (
+          <>
+            <section>
+              <h2>Транскрибация</h2>
+              <TranscriptionSettings value={settings.transcription} info={trInfo} onChange={saveTranscription} />
+            </section>
+            <section>
+              <h2>Оформление</h2>
+              <ThemeSettings value={theme} onChange={(t) => save({ theme: t })} />
+            </section>
+          </>
+        )}
+      </main>
 
       {confirmQuit && (
-        <div className="fixed inset-0 flex items-center justify-center bg-black/40 p-6" data-testid="confirm-quit">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl dark:bg-slate-900">
-            <h3 className="font-semibold">Идёт запись</h3>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Остановить запись и выйти? Файлы будут сохранены и закрыты.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                className="rounded-lg px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
-                onClick={() => setConfirmQuit(false)}
-                data-testid="quit-cancel"
-              >
-                Продолжить запись
-              </button>
-              <button
-                className="rounded-lg bg-rose-500 px-3 py-1.5 text-sm text-white hover:bg-rose-600"
-                onClick={() => {
-                  setConfirmQuit(false)
-                  api.stopAndQuit().catch((e) => setError(errorText(e)))
-                }}
-                data-testid="quit-confirm"
-              >
-                Остановить и выйти
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Идёт запись"
+          cancel="Продолжить запись"
+          confirm="Остановить и выйти"
+          onCancel={() => setConfirmQuit(false)}
+          onConfirm={() => {
+            setConfirmQuit(false)
+            api.stopAndQuit().catch(showError)
+          }}
+          testId="confirm-quit"
+          prefix="quit"
+        >
+          <p>Остановить запись и выйти? Файлы будут сохранены и закрыты.</p>
+        </ConfirmDialog>
       )}
-    </div>
+      <ResizeGrip />
+    </>
   )
 }

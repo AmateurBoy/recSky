@@ -20,6 +20,7 @@ mod library;
 mod recording;
 mod settings;
 mod transcription;
+mod window;
 
 use library::{RecordingSummary, Recovered};
 use recording::{Phase, RecStatus, Recorder, Stopped};
@@ -308,6 +309,71 @@ fn open_transcript(app: AppHandle, core: State<'_, Shared>, dir: String) -> Resu
         .map_err(err)
 }
 
+/// What [`delete_audio`] did, over all the folders asked for.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletedAudio {
+    deleted: usize,
+    freed_bytes: u64,
+    errors: Vec<DeleteError>,
+}
+
+#[derive(Serialize)]
+struct DeleteError {
+    dir: String,
+    error: String,
+}
+
+/// Deletes the audio of these recordings for good and keeps their texts. The window passes exactly
+/// the folders the user confirmed; one that cannot be deleted does not stop the others.
+#[tauri::command]
+async fn delete_audio(core: State<'_, Shared>, dirs: Vec<String>) -> Result<DeletedAudio, String> {
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = DeletedAudio::default();
+        for dir in dirs {
+            match free_recording_dir(&core, &dir).and_then(|d| library::delete_audio(&d)) {
+                Ok(freed) => {
+                    out.deleted += 1;
+                    out.freed_bytes += freed;
+                }
+                Err(error) => out.errors.push(DeleteError { dir, error }),
+            }
+        }
+        out
+    })
+    .await
+    .map_err(err)
+}
+
+/// Deletes a recording's whole folder for good: audio, text and metadata.
+#[tauri::command]
+async fn delete_recording(core: State<'_, Shared>, dir: String) -> Result<(), String> {
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = free_recording_dir(&core, &dir)?;
+        library::delete_recording(&core.root(), &path)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A recording folder that is neither waiting for transcription nor being transcribed.
+fn free_recording_dir(core: &Core, dir: &str) -> Result<PathBuf, String> {
+    let path = recording_dir(core, dir)?;
+    let q = core.queue.status();
+    let busy = q
+        .current
+        .iter()
+        .map(|c| &c.dir)
+        .chain(&q.waiting)
+        .any(|d| std::fs::canonicalize(d).is_ok_and(|d| d == path));
+    if busy {
+        return Err("запись в очереди расшифровки, сначала отмените её".into());
+    }
+    Ok(path)
+}
+
 /// A recording folder inside the recordings root.
 fn recording_dir(core: &Core, dir: &str) -> Result<PathBuf, String> {
     let root = core.root();
@@ -397,7 +463,15 @@ pub fn run() {
             transcription_info,
             transcribe,
             cancel_transcription,
-            open_transcript
+            open_transcript,
+            delete_audio,
+            delete_recording,
+            window::window_start_drag,
+            window::window_get_size,
+            window::window_set_size,
+            window::window_toggle_max,
+            window::window_minimize,
+            window::window_close
         ])
         .build(tauri::generate_context!())
         .expect("recSky failed to start");

@@ -101,7 +101,8 @@ impl Queue {
     }
 
     /// Queues a recording; `fresh` drops what an unfinished earlier run left. `false` if it is
-    /// already queued or running.
+    /// already queued or running. A recording whose audio was deleted is refused: its job could only
+    /// fail, and the `queued` mark would bring it back at every start.
     pub fn enqueue(&self, dir: &Path, fresh: bool) -> Result<bool, String> {
         {
             let mut st = self.lock();
@@ -109,6 +110,10 @@ impl Queue {
                 || st.waiting.iter().any(|e| e.dir == dir);
             if busy {
                 return Ok(false);
+            }
+            let meta = metadata::read(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            if !meta.tracks.iter().any(|t| dir.join(&t.file).is_file()) {
+                return Err(format!("{}: {}", dir.display(), JobError::NoAudio));
             }
             job::update_state(dir, |old| {
                 let language = old.as_ref().map(|o| o.language).unwrap_or_default();

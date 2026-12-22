@@ -324,3 +324,21 @@ fn the_queue_runs_jobs_and_survives_a_restart() {
     assert_eq!(q.status().current, None);
     assert_eq!(q.resume(&lab.root), 0, "nothing left to resume");
 }
+
+#[test]
+fn the_queue_refuses_a_recording_without_audio() {
+    let (lab, dir) = lab("ok");
+    for f in ["system-audio.wav", "microphone.wav"] {
+        fs::remove_file(dir.join(f)).unwrap();
+    }
+    let before = fs::read(dir.join(metadata::METADATA_FILE)).unwrap();
+    let opts = lab.options();
+    let q = Queue::start(move || Ok(opts.clone()), |_| {});
+    assert!(q.enqueue(&dir, false).is_err());
+    assert!(q.status().waiting.is_empty());
+    assert_eq!(
+        fs::read(dir.join(metadata::METADATA_FILE)).unwrap(),
+        before,
+        "no `queued` mark is left behind"
+    );
+}

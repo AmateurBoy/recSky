@@ -3,6 +3,7 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { Theme } from './theme'
 
 export type Phase = 'idle' | 'starting' | 'recording' | 'stopping'
 export type TrackKind = 'system' | 'microphone' | 'app'
@@ -49,6 +50,8 @@ export interface Settings {
   sink: string | null
   mic: string | null
   transcription: TranscriptionSettings
+  /** Kept by Rust as it is; read through theme.ts normalize(). */
+  theme?: Theme
   /** Fields of other versions, kept as they are. */
   [other: string]: unknown
 }
@@ -197,6 +200,9 @@ export interface RecordingSummary {
   durationSec: number
   tracks: TrackSummary[]
   sizeBytes: number
+  /** The tracks' files only; 0 once the audio is deleted. */
+  audioBytes: number
+  audioDeletedAt: string | null
   transcription: TranscriptionMeta | null
   hasTranscript: boolean
   error: string | null
@@ -207,6 +213,12 @@ export interface Stopped {
   metadata: { id: string; durationSec: number; status: RecordingStatus }
 }
 
+export interface DeletedAudio {
+  deleted: number
+  freedBytes: number
+  errors: { dir: string; error: string }[]
+}
+
 export const api = {
   getState: () => invoke<AppState>('get_state'),
   probeAudio: () => invoke<AudioSystem>('probe_audio'),
@@ -215,12 +227,26 @@ export const api = {
   startRecording: () => invoke<RecStatus>('start_recording'),
   stopRecording: () => invoke<Stopped | null>('stop_recording'),
   stopAndQuit: () => invoke<void>('stop_and_quit'),
-  listRecordings: (limit = 10) => invoke<RecordingSummary[]>('list_recordings', { limit }),
+  listRecordings: (limit: number) => invoke<RecordingSummary[]>('list_recordings', { limit }),
   openFolder: (path: string) => invoke<void>('open_folder', { path }),
   transcriptionInfo: () => invoke<TranscriptionInfo>('transcription_info'),
   transcribe: (dir: string, fresh = false) => invoke<QueueStatus>('transcribe', { dir, fresh }),
   cancelTranscription: (dir: string) => invoke<QueueStatus>('cancel_transcription', { dir }),
   openTranscript: (dir: string) => invoke<void>('open_transcript', { dir }),
+  /** For good; the texts stay. */
+  deleteAudio: (dirs: string[]) => invoke<DeletedAudio>('delete_audio', { dirs }),
+  /** For good, with the text and the folder. */
+  deleteRecording: (dir: string) => invoke<void>('delete_recording', { dir }),
+}
+
+/** The frameless window (app/src-tauri/src/window.rs). */
+export const win = {
+  startDrag: (x: number, y: number) => invoke<void>('window_start_drag', { x, y }),
+  getSize: () => invoke<[number, number]>('window_get_size'),
+  setSize: (width: number, height: number) => invoke<void>('window_set_size', { width, height }),
+  toggleMax: () => invoke<void>('window_toggle_max'),
+  minimize: () => invoke<void>('window_minimize'),
+  close: () => invoke<void>('window_close'),
 }
 
 export const events = {

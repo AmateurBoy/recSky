@@ -68,6 +68,7 @@ try {
   app.shot(out, '2-transcribing')
   const done = await app.until('the transcript', ROW('done'), 240000)
   check('the transcription finishes', done, JSON.stringify(await app.recent()))
+  await app.click('tab-recordings')
   app.shot(out, '3-done')
   const stages = await app.run('return window.__stages')
   check('the status line showed the progress', stages.includes('transcribing'), stages.join(' → '))
@@ -96,7 +97,8 @@ try {
   check('the transcriber log is kept', fs.existsSync(path.join(dir, '.transcriber.log')))
 
   // «Заново» starts a fresh run; cancelling it stops the transcriber and keeps the old text.
-  await app.click('transcribe')
+  await app.click('tab-recordings')
+  await app.menu(meta.id, 'transcribe')
   check('a fresh run starts', await app.until('a running row', `${ROW('running')} || ${ROW('queued')}`, 5000))
   await app.click('cancel-transcription')
   check('the run is cancelled', await app.until('a cancelled row', ROW('cancelled'), 15000), JSON.stringify(await app.recent()))

@@ -26,12 +26,11 @@ export function SourceRow(p: Props) {
   const state = live?.error ? `Ошибка: ${live.error}` : live?.ended ? `Дорожка закончилась: ${live.ended}` : null
 
   return (
-    <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700" data-testid={`source-${p.id}`}>
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex cursor-pointer items-center gap-2 font-medium">
+    <section className="source" data-testid={`source-${p.id}`}>
+      <div className="source-head">
+        <label className="check">
           <input
             type="checkbox"
-            className="size-4 accent-sky-500"
             checked={p.enabled}
             disabled={p.locked}
             onChange={(e) => p.onToggle(e.target.checked)}
@@ -40,7 +39,6 @@ export function SourceRow(p: Props) {
           {p.title}
         </label>
         <select
-          className="ml-auto max-w-[60%] min-w-0 flex-1 truncate rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800"
           value={p.device ?? ''}
           disabled={p.locked || !p.enabled}
           onChange={(e) => p.onDevice(e.target.value === '' ? null : e.target.value)}
@@ -55,16 +53,14 @@ export function SourceRow(p: Props) {
           {missing && <option value={p.device!}>{p.device} (не подключено)</option>}
         </select>
       </div>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{p.hint}</p>
-      <div className="mt-3">
-        <LevelMeter track={p.enabled ? live : null} testId={`meter-${p.id}`} />
-      </div>
+      <p className="note">{p.hint}</p>
+      <LevelMeter track={p.enabled ? live : null} testId={`meter-${p.id}`} />
       {live && (
-        <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" data-testid={`live-device-${p.id}`}>
+        <p className="note ellipsis" data-testid={`live-device-${p.id}`}>
           Пишется: {deviceLabel(p.audio, live.device)}
         </p>
       )}
-      {state && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{state}</p>}
-    </div>
+      {state && <p className="note error">{state}</p>}
+    </section>
   )
 }

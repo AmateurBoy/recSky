@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const LOCK_FILE: &str = ".recording.lock";
+/// Held (flock) by whoever writes the recording: the recorder, recovery or a deletion.
+pub const LOCK_FILE: &str = ".recording.lock";
 /// A gap in an application track longer than this is filled with silence (the app paused).
 const APP_GAP: Duration = Duration::from_millis(500);
 

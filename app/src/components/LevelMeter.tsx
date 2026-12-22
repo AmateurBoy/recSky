@@ -22,24 +22,17 @@ export function LevelMeter({ track, testId }: { track: TrackStatus | null; testI
   else if (peak >= hold.current.value || now - hold.current.at > HOLD_MS) hold.current = { value: peak, at: now }
 
   const clipped = track ? track.peakDbfs !== null && track.peakDbfs >= -0.1 : false
-  const color = shown.current > 95 ? 'bg-rose-500' : shown.current > 80 ? 'bg-amber-400' : 'bg-emerald-500'
+  const color = shown.current > 95 ? 'var(--failed)' : shown.current > 80 ? 'var(--running)' : 'var(--success)'
 
   return (
-    <div className="flex items-center gap-3" data-testid={testId} data-peak={track?.peakDbfs ?? ''}>
-      <div className="relative h-3 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-        <div className={`absolute inset-y-0 left-0 ${color} opacity-60`} style={{ width: `${shown.current}%` }} />
-        <div className={`absolute inset-y-0 left-0 ${color}`} style={{ width: `${rms}%` }} />
-        {hold.current.value > 0 && (
-          <div className="absolute inset-y-0 w-0.5 bg-slate-900 dark:bg-white" style={{ left: `calc(${hold.current.value}% - 1px)` }} />
-        )}
+    <div className="meter" data-testid={testId} data-peak={track?.peakDbfs ?? ''}>
+      <div className="meter-bar">
+        <div className="peak" style={{ width: `${shown.current}%`, background: color }} />
+        <div style={{ width: `${rms}%`, background: color }} />
+        {hold.current.value > 0 && <div className="hold" style={{ left: `calc(${hold.current.value}% - 1px)` }} />}
       </div>
-      <span className="w-20 text-right font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-        {track ? dbText(track.peakDbfs) : ''}
-      </span>
-      <span
-        title="Клиппинг: сигнал упирается в 0 dBFS, уменьшите усиление"
-        className={`w-10 rounded px-1 text-center text-[10px] font-semibold ${clipped ? 'bg-rose-500 text-white' : 'text-transparent'}`}
-      >
+      <span className="meter-db">{track ? dbText(track.peakDbfs) : ''}</span>
+      <span title="Клиппинг: сигнал упирается в 0 dBFS, уменьшите усиление" className={`meter-clip ${clipped ? 'on' : ''}`}>
         CLIP
       </span>
     </div>

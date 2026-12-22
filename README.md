@@ -102,6 +102,16 @@ Recordings/2026/12/06/12-30-15/
 
 Неизвестные поля при перезаписи сохраняются.
 
+## Удаление записей
+
+Почти всё место занимают WAV. На вкладке «Записи»:
+
+- **«⋯» → «Удалить аудио»** удаляет WAV одной записи. `transcript.txt`, `transcript.json` и `metadata.json` остаются, в `metadata.json` появляется `audioDeletedAt`. Без текста аудио не удаляется.
+- **«Удалить аудио с готовым текстом»** над списком делает то же для всех записей с законченной расшифровкой.
+- **«⋯» → «Удалить запись целиком»** удаляет всю папку записи и опустевшие папки дня, месяца и года.
+
+Удаление безвозвратное, мимо корзины, и всегда с подтверждением. Запись, которая идёт, стоит в очереди или расшифровывается, удалить нельзя.
+
 ## Тесты
 
 ```
@@ -118,16 +128,17 @@ e2e настоящего окна (tauri-driver + WebKitWebDriver во влож�
 ```
 (cd app && npm run build) && cargo build -p recsky-app --features tauri/custom-protocol
 cargo build -p recsky-transcriber --features vulkan   # для набора transcribe
-node app/e2e/run.mjs e2e-out                 # все наборы, ~1.5 минуты; лог и скриншоты в e2e-out/
+node app/e2e/run.mjs e2e-out                 # все наборы параллельно, ~40 с; лог и скриншоты в e2e-out/
 node app/e2e/run.mjs e2e-out record          # один набор
 ```
 
-Для e2e нужны `Xephyr`, `xdotool`, ImageMagick, `webkit2gtk-driver`, `cargo install tauri-driver --locked` и работающий звуковой сервер. Перед запуском закройте recSky. Наборы:
+Для e2e нужны `Xephyr`, `xdotool`, ImageMagick, `webkit2gtk-driver`, `cargo install tauri-driver --locked` и работающий звуковой сервер. `run.mjs` даёт каждому набору свою шину D-Bus, дисплей и порт, поэтому открытый recSky закрывать не нужно; для запуска набора напрямую (`node app/e2e/record.mjs`) — нужно. Наборы:
 
 - `record` — выбор папки через диалог GTK, запись тона, уровни, файлы, список после перезапуска;
 - `quit` — закрытие окна во время записи (оба ответа), закрытие без записи, SIGTERM;
 - `crash` — `kill -9` во время записи и восстановление при следующем запуске;
-- `transcribe` — запись русской и английской речи (`crates/transcribe/tests/fixtures/ru-en.wav`), авторасшифровка после Stop, прогресс, текст на обоих языках, отмена повторной расшифровки, состояние после перезапуска. Нужны модели в `~/.local/share/recsky/models` или `$RECSKY_MODELS`: сам набор ничего не скачивает.
+- `transcribe` — запись русской и английской речи (`crates/transcribe/tests/fixtures/ru-en.wav`), авторасшифровка после Stop, прогресс, текст на обоих языках, отмена повторной расшифровки, состояние после перезапуска. Нужны модели в `~/.local/share/recsky/models` или `$RECSKY_MODELS`: сам набор ничего не скачивает;
+- `delete` — удаление аудио у одной записи и у всех с готовым текстом, удаление записи целиком, отказы, вкладки, палитра после перезапуска, окно 420×560 в светлой и тёмной теме, кнопка «✕» во время записи.
 
 Каждый набор пишет во временную папку со своими `HOME` и `XDG_CONFIG_HOME`, а тон играет во временный null-sink.
 
@@ -152,5 +163,5 @@ node app/e2e/run.mjs e2e-out record          # один набор
 | `bins/transcriber` | `recsky-transcriber`: whisper.cpp (`whisper-rs`), Silero VAD, ресемплинг; отдельный процесс, задача в stdin, события JSON lines в stdout |
 | `bins/rec` | CLI и интеграционные тесты |
 | `app/src-tauri` | `recsky-app`: Tauri-оболочка. Команды и события для окна, одна запись за раз, тикер уровней (~20 раз/с) и сохранение `metadata.json` каждые 5 с, настройки, восстановление при запуске, очередь расшифровки, корректный выход |
-| `app/src` | Интерфейс: React 19 + TypeScript + Tailwind 4 (Vite) |
+| `app/src` | Интерфейс: React 19 + TypeScript (Vite). Вид, палитры и окно без рамки — из Лотсмана (MIT): `index.css`, `theme.ts`, `src-tauri/src/window.rs` |
 | `app/e2e` | e2e-наборы под tauri-driver |
