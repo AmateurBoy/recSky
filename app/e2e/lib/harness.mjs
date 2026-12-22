@@ -6,6 +6,8 @@
 // (cargo install tauri-driver --locked), pactl and pacat, and the app built with the page inside:
 //   (cd app && npm run build) && cargo build -p recsky-app --features tauri/custom-protocol
 // or RECSKY_APP=<binary or AppImage>.
+// run.mjs starts each suite on a D-Bus session, display and driver port of its own (RECSKY_E2E_OWN_BUS): the app is
+// single-instance per bus, so suites run side by side and next to the user's own recSky, which they never touch.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -83,6 +85,7 @@ export function preflight() {
   if (missing.length) throw new Error(`missing: ${missing.join(', ')}`)
   if (spawnSync('pactl', ['info'], { stdio: 'ignore' }).status !== 0) throw new Error('no sound server (pactl info failed)')
   // Another recSky would take over the start (single instance), another driver holds the port.
+  if (process.env.RECSKY_E2E_OWN_BUS) return
   if (spawnSync('pgrep', ['-x', 'recsky'], { stdio: 'ignore' }).status === 0) throw new Error('a recSky is running: quit it first')
   if (spawnSync('pgrep', ['-x', 'tauri-driver'], { stdio: 'ignore' }).status === 0) throw new Error('another tauri-driver runs: stop it first')
 }
@@ -248,7 +251,7 @@ export class Lab {
       this.driver = null
       await sleep(300)
     }
-    spawnSync('pkill', ['-f', 'WebKitWebDriver --port'], { stdio: 'ignore' })
+    spawnSync('pkill', ['-f', `WebKitWebDriver --port=${WD_PORT + 1}`], { stdio: 'ignore' })
     if (!process.env.E2E_KEEP) fs.rmSync(this.root, { recursive: true, force: true })
     else console.log(`INFO kept ${this.root}`)
   }
@@ -350,6 +353,14 @@ export class App {
     return this.run(`const el = document.querySelector('[data-testid="' + arguments[0] + '"]'); return el ? el.value : null`, testId)
   }
 
+  /** Opens the «⋯» menu of the row whose data-id is `id` and clicks an item of it; without `item` only opens it. */
+  async menu(id, item) {
+    const row = `document.querySelector('[data-testid=recent-item][data-id="${id}"]')`
+    await this.run(`${row}.querySelector('[data-testid=row-menu]').click()`)
+    if (!(await this.until('the row menu', `${row}.querySelector('.menu')`, 3000))) throw new Error(`no menu at ${id}`)
+    if (item) await this.run(`${row}.querySelector('.menu [data-testid=${item}]').click()`)
+  }
+
   exists(testId) {
     return this.run(`return Boolean(document.querySelector('[data-testid="' + arguments[0] + '"]'))`, testId)
   }
@@ -368,8 +379,12 @@ export class App {
   }
 
   findPid() {
-    const found = spawnSync('pgrep', ['-n', '-x', 'recsky'], { encoding: 'utf8' }).stdout.trim() || spawnSync('pgrep', ['-n', '-f', APP], { encoding: 'utf8' }).stdout.trim()
-    return Number(found) || null
+    // Only the one on this lab's display: the user's recSky and the other suites' are not ours to signal.
+    const ours = (pid) => {
+      try { return fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`XDG_CONFIG_HOME=${this.lab.cfg}`) } catch { return false }
+    }
+    const pids = (...args) => spawnSync('pgrep', args, { encoding: 'utf8' }).stdout.trim().split('\n').filter((pid) => pid && ours(pid))
+    return Number(pids('-x', 'recsky').pop() || pids('-f', APP).pop()) || null
   }
 
   alive() {
@@ -416,11 +431,13 @@ export class App {
     xdo('key', 'Return')
     const open = () => xdoOk('search', '--onlyvisible', '--name', title).status === 0
     await sleep(800)
-    if (open()) {
-      xdo('windowfocus', '--sync', id)
-      xdo('key', 'ctrl+l')
+    // The folder may still be loading: on a busy machine more than one Return is needed.
+    for (let i = 0; i < 4 && open(); i++) {
+      xdoOk('windowfocus', '--sync', id)
+      xdoOk('key', 'ctrl+l')
       await sleep(300)
-      xdo('key', 'Return')
+      xdoOk('key', 'Return')
+      await sleep(700)
     }
     for (let i = 0; i < 50 && open(); i++) await sleep(100)
     if (open()) throw new Error(`the dialog «${title}» stayed open`)
